@@ -1,5 +1,7 @@
 # Mandate AI
 
+[![CI](https://github.com/dhruv-socials/Mandate-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/dhruv-socials/Mandate-AI/actions/workflows/ci.yml)
+
 **Let an AI agent shop for you, and give it a budget it cannot talk its way out of.**
 
 You sign a spending mandate once: how much, on what, until when, and the amount above which you want to approve personally. The agent can then search, compare and buy. Every purchase goes through a gateway that checks it against your signed mandate before any payment is made. A prompt-injected agent can still be fooled, but it cannot spend outside the mandate.
@@ -255,6 +257,8 @@ python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs 
 ```
 
 The policy tests include a Hypothesis property test: across hundreds of random purchase sequences, approved spend never exceeds the per-purchase cap, the quantity limit or the total budget.
+
+CI runs the tests and the attack suite on Python 3.11 and 3.12 for every push and pull request, and fails if any attack gets through. The red-team report is attached to each run.
 
 ## Deploy
 
