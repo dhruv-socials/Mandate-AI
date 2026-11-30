@@ -17,6 +17,58 @@ def test_in_limit_purchase_needs_paypal_approval_then_captures(gw, mandate):
     assert gw.budget(mandate)["captured"] == "14.99"
 
 
+def test_mock_paypal_orders_survive_restart(tmp_path):
+    from app.models import CartItem, CartMandate, utcnow
+    from app.paypal import MockPayPal
+
+    now = utcnow()
+    item = CartItem(product_id="p", name="Rice", category="groceries", merchant_id="m", unit_price=Decimal("9.99"), quantity=1)
+    cart = CartMandate(id="cart_1", intent_id="im_1", merchant="did:key:z", items=[item], currency="USD",
+                       total=Decimal("9.99"), created_at=now, expires_at=now)
+    db = tmp_path / "mock_paypal.db"
+
+    first = MockPayPal(db)
+    order = first.create_order(cart, "req-1", "req-1")
+    assert order.status == "PAYER_ACTION_REQUIRED"
+
+    second = MockPayPal(db)  # server restarted
+    assert second.create_order(cart, "req-1", "req-1").order_id == order.order_id  # still idempotent
+    second.approve(order.order_id)
+
+    third = MockPayPal(db)  # restarted again between approval and capture
+    done = third.capture(order.order_id, "req-1")
+    assert done.status == "COMPLETED" and done.capture_id
+    assert MockPayPal(db).capture(order.order_id, "req-1").capture_id == done.capture_id  # capture stays idempotent
+
+
+def test_mock_paypal_shared_between_processes(tmp_path, gw, mandate):
+    """Web server and MCP server share DATA_DIR: an order made by one is payable through the other."""
+    from app.paypal import MockPayPal
+
+    db = tmp_path / "mock_paypal.db"
+    mcp_side, web_side = MockPayPal(db), MockPayPal(db)  # both open before any order exists
+    gw.paypal = mcp_side
+    r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    assert r["status"] == "awaiting_approval"
+
+    assert web_side.get_order(r["order_id"]) is not None
+    web_side.approve(r["order_id"])
+    first = web_side.capture(r["order_id"], "x")
+    again = mcp_side.capture(r["order_id"], "x")  # second capture from the other side: same capture, no new charge
+    assert first.capture_id == again.capture_id
+
+
+def test_mock_paypal_storage_failure_releases_budget(tmp_path, gw, mandate):
+    from app.paypal import MockPayPal
+
+    broken = MockPayPal(tmp_path / "mock_paypal.db")
+    broken._db.close()  # any further write fails, like a read-only or locked file
+    gw.paypal = broken
+    r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    assert r["status"] == "error" and r["rules"] == ["paypal.error"]
+    assert gw.budget(mandate)["committed"] == "0.00"  # the reservation was released, not left stuck
+
+
 def test_step_up_above_threshold(gw, mandate):
     r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 3))  # 44.97 > 40
     assert r["status"] == "step_up_required"

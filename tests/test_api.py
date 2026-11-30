@@ -51,6 +51,23 @@ def test_approve_flow_over_http(client):
     assert ev["hash_links"]["payment_mandate_id_matches"]
 
 
+def test_pending_order_can_be_approved_after_restart(client):
+    import app.container, app.main
+
+    m = _mandate(client)
+    r = client.post("/api/purchase", json={"mandate_id": m, "product_id": "gro-rice-5kg", "quantity": 1}).json()
+    assert r["status"] == "awaiting_approval"
+
+    importlib.reload(app.container)  # simulate a server restart: new gateway, everything reloaded from disk
+    importlib.reload(app.main)
+    restarted = TestClient(app.main.app)
+
+    assert restarted.get(f"/mock-paypal/approve/{r['order_id']}").status_code == 200
+    restarted.post(f"/mock-paypal/approve/{r['order_id']}", data={"decision": "approve"}, follow_redirects=True)
+    orders = restarted.get("/api/state").json()["orders"]
+    assert orders[0]["status"] == "captured"
+
+
 def test_mandate_validation(client):
     r = client.post("/api/mandates", json={"description": "x" * 5, "total_max": "50", "per_txn_max": "60", "step_up_above": "10"})
     assert r.status_code == 422

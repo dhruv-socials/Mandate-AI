@@ -37,7 +37,7 @@ def _build() -> MandateGateway:
 
     return MandateGateway(
         ledger=Ledger(data_dir / "mandate.db"),
-        paypal=make_client(),
+        paypal=make_client(data_dir),
         catalog=LocalCatalog(settings.catalog_path),
         # Demo simplification: the user's "device key" lives on the server.
         # In production it would stay on the user's phone (passkey / secure enclave).

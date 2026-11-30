@@ -288,7 +288,7 @@ def paypal_cancel(token: str) -> RedirectResponse:
 @app.get("/mock-paypal/approve/{order_id}", include_in_schema=False)
 def mock_checkout(order_id: str) -> HTMLResponse:
     gw = get_gateway()
-    if not isinstance(gw.paypal, MockPayPal) or order_id not in gw.paypal.orders:
+    if not isinstance(gw.paypal, MockPayPal) or gw.paypal.get_order(order_id) is None:
         raise HTTPException(404, "Mock checkout is only available in PAYPAL_MODE=mock")
     order = gw.ledger.get_order(order_id)
     summary = _cart_summary(order["cart_jws"]) if order else {"product": "Unknown", "quantity": 1}
@@ -308,7 +308,7 @@ def mock_checkout(order_id: str) -> HTMLResponse:
 @app.post("/mock-paypal/approve/{order_id}", include_in_schema=False)
 async def mock_checkout_decide(order_id: str, request: Request) -> RedirectResponse:
     gw = get_gateway()
-    if not isinstance(gw.paypal, MockPayPal):
+    if not isinstance(gw.paypal, MockPayPal) or gw.paypal.get_order(order_id) is None:
         raise HTTPException(404)
     form = await request.form()
     if form.get("decision") == "approve":
