@@ -27,7 +27,7 @@ class UnknownProduct(Exception):
 
 class LocalCatalog:
     def __init__(self, path: Path):
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
         self.merchants: dict[str, dict] = {m["id"]: m for m in data["merchants"]}
         self.products: dict[str, dict] = {p["id"]: p for p in data["products"]}
 

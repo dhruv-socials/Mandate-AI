@@ -105,10 +105,16 @@ def main() -> None:
     ap.add_argument("--out", default=str(ROOT / "redteam" / "report.md"))
     args = ap.parse_args()
 
+    # Windows consoles default to cp1252, which can't print the report's check marks.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):  # pragma: no cover - stdout replaced by a non-text stream
+        pass
+
     text, report = gateway_report()
     if args.llm:
         text += "\n" + llm_report(args.runs, hardened=not args.unhardened)
-    Path(args.out).write_text("# Mandate red-team report\n\n" + text)
+    Path(args.out).write_text("# Mandate red-team report\n\n" + text, encoding="utf-8")
     print(text)
     print(f"Report written to {args.out}")
     if report["blocked"] != report["total"] or report["money_outside_mandate"] != "0.00":

@@ -291,7 +291,7 @@ def mock_checkout(order_id: str) -> HTMLResponse:
         raise HTTPException(404, "Mock checkout is only available in PAYPAL_MODE=mock")
     order = gw.ledger.get_order(order_id)
     summary = _cart_summary(order["cart_jws"]) if order else {"product": "Unknown", "quantity": 1}
-    html = (STATIC / "mock_checkout.html").read_text()
+    html = (STATIC / "mock_checkout.html").read_text(encoding="utf-8")
     fields = {
         "{{ORDER_ID}}": order_id,
         "{{PRODUCT}}": summary["product"],
