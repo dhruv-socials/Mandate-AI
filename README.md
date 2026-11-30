@@ -251,7 +251,7 @@ docs/              Screenshots
 ## Testing
 
 ```bash
-pytest -q                      # 33 tests: crypto, policy, gateway, agent loop, HTTP API
+pytest -q                      # crypto, policy, gateway, mock PayPal, agent loop, HTTP API
 python -m redteam.run_redteam  # attack suite, writes redteam/report.md
 python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs (needs ANTHROPIC_API_KEY)
 ```
