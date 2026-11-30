@@ -450,7 +450,7 @@ function renderSecurity() {
   el.innerHTML = `<div class="sec-grid">
     <section class="lab">
       <div class="lab-head">
-        <div><h2>Attack your own gateway</h2><p class="lab-sub">Fourteen attacks, each on a throwaway mandate. An independent audit then re-checks every order. The number that matters is money moved outside a mandate.</p></div>
+        <div><h2>Attack your own gateway</h2><p class="lab-sub">Fourteen attacks, each on a throwaway mandate in an isolated sandbox, so your real mandates, budget and audit log are never touched. An independent audit then re-checks every order. The number that matters is money moved outside a mandate.</p></div>
         <button class="btn btn-dark" id="btn-attacks">${state.attackRun?.done ? "Run again" : "Run attacks"}</button>
       </div>
       <div id="attack-score"></div>

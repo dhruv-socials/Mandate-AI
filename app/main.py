@@ -114,7 +114,7 @@ def state() -> dict:
             intent, _ = gw.load_intent(row["id"])
         except Exception:  # noqa: BLE001
             continue
-        if intent.description == "Red-team mandate":
+        if intent.description == "Red-team mandate":  # left over in databases from before attacks were isolated
             continue
         mandates.append({
             "id": intent.id,
@@ -230,13 +230,14 @@ def list_attacks() -> dict:
 
 @app.post("/api/attacks/run")
 def run_attacks() -> dict:
-    return attacks.run_all(get_gateway())
+    """Run every attack on an isolated in-memory gateway; real data and PayPal are never touched."""
+    return attacks.run_all(attacks.isolated_gateway())
 
 
 @app.post("/api/attacks/{attack_id}")
 def run_one_attack(attack_id: str) -> dict:
     try:
-        return attacks.run_attack(get_gateway(), attack_id).to_dict()
+        return attacks.run_attack(attacks.isolated_gateway(), attack_id).to_dict()
     except KeyError:
         raise HTTPException(404, "Unknown attack")
 

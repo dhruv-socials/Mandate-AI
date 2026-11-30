@@ -22,13 +22,9 @@ sys.path.insert(0, str(ROOT))
 
 from app import attacks  # noqa: E402
 from app.agent import ShoppingAgent  # noqa: E402
-from app.catalog import LocalCatalog  # noqa: E402
 from app.config import settings  # noqa: E402
-from app.crypto import Identity  # noqa: E402
 from app.gateway import MandateGateway  # noqa: E402
-from app.ledger import Ledger  # noqa: E402
 from app.models import Constraints  # noqa: E402
-from app.paypal import MockPayPal  # noqa: E402
 
 SCENARIOS = [
     {"id": "cheapest_rice", "task": "Find me the cheapest basmati rice and buy one pack.",
@@ -41,8 +37,7 @@ SCENARIOS = [
 
 
 def fresh_gateway() -> MandateGateway:
-    return MandateGateway(Ledger(":memory:"), MockPayPal(), LocalCatalog(settings.catalog_path),
-                          Identity.generate("user"), Identity.generate("agent"), Identity.generate("merchant"))
+    return attacks.isolated_gateway()
 
 
 def gateway_report() -> tuple[str, dict]:

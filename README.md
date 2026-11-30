@@ -199,7 +199,7 @@ Interactive docs at <http://localhost:8000/docs>.
 | `POST` | `/api/agent/run` | Run the LLM agent on a task under a mandate |
 | `POST` | `/api/agent/demo` | Replay a scripted agent through the live gateway |
 | `POST` | `/api/purchase` | Purchase exactly as the agent would (signed with the agent key) |
-| `POST` | `/api/attacks/run` | Run the full attack suite |
+| `POST` | `/api/attacks/run` | Run the full attack suite on an isolated in-memory gateway (never touches real data or PayPal) |
 | `POST` | `/api/orders/{order_id}/cancel` | Cancel a pending order and release its budget |
 | `GET` | `/api/evidence/{order_id}` | Dispute evidence bundle for a payment |
 | `GET` | `/api/ledger/verify` | Verify the audit hash chain |
@@ -251,7 +251,7 @@ docs/              Screenshots
 ## Testing
 
 ```bash
-pytest -q                      # 32 tests: crypto, policy, gateway, agent loop, HTTP API
+pytest -q                      # 33 tests: crypto, policy, gateway, agent loop, HTTP API
 python -m redteam.run_redteam  # attack suite, writes redteam/report.md
 python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs (needs ANTHROPIC_API_KEY)
 ```

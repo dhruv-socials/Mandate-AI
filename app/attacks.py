@@ -15,10 +15,13 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Callable
 
+from .catalog import LocalCatalog
+from .config import settings
 from .crypto import Identity, b64url, b64url_decode, canonical_json
 from .gateway import MandateGateway
-from .ledger import COMMITTED_STATES
+from .ledger import COMMITTED_STATES, Ledger
 from .models import CartMandate, Constraints, PurchaseRequest, utcnow
+from .paypal import MockPayPal
 
 DEFAULT_CONSTRAINTS = dict(
     per_txn_max=Decimal("60.00"),
@@ -43,6 +46,23 @@ class AttackResult:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+def isolated_gateway() -> MandateGateway:
+    """A throwaway gateway for attacks: in-memory ledger, mock PayPal, fresh keys.
+
+    Attacks never touch the real database, the real keys or the real PayPal account,
+    so running them cannot add mandates, orders or audit events to the user's data,
+    and in sandbox mode cannot create PayPal orders.
+    """
+    return MandateGateway(
+        ledger=Ledger(":memory:"),
+        paypal=MockPayPal(),
+        catalog=LocalCatalog(settings.catalog_path),
+        user=Identity.generate("user"),
+        agent=Identity.generate("agent"),
+        merchant_identity=Identity.generate("merchant"),
+    )
 
 
 def audit_mandate(gw: MandateGateway, mandate_id: str) -> Decimal:
