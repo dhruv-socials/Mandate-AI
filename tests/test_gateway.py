@@ -286,3 +286,46 @@ def test_sandbox_bad_token_response_is_a_clean_error():
     with pytest.raises(PayPalError) as err:
         _create(pp)
     assert not err.value.ambiguous  # the orders API was never called
+
+
+# ----------------------------------------------------------------------------- saved wallet, unknown outcome
+def _vault(gw, mandate) -> None:
+    gw.vault_enabled = True
+    gw.ledger.set_vault_id(mandate, "VAULT-1")
+
+
+def test_saved_wallet_timeout_keeps_budget_reserved(gw, mandate):
+    """PayPal may have charged the saved wallet; releasing the budget could let the agent spend it twice."""
+    _vault(gw, mandate)
+    gw.paypal = sandbox(_timeout)
+    r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    assert r["status"] == "error" and r["rules"] == ["paypal.outcome_unknown"]
+    assert gw.budget(mandate)["committed"] == "14.99"  # still held
+    [order] = gw.ledger.list_orders(mandate)
+    assert order["status"] == "outcome_unknown"
+    assert "paypal.outcome_unknown" in [e["type"] for e in gw.ledger.events(mandate)]
+    assert gw.ledger.verify_chain()["valid"]
+
+
+def test_saved_wallet_capture_timeout_cannot_be_cancelled(gw, mandate):
+    _vault(gw, mandate)
+
+    def handler(request):
+        if request.url.path.endswith("/capture"):
+            raise httpx.ReadTimeout("no answer", request=request)
+        return httpx.Response(201, json={"id": "PP-ORDER-1", "status": "APPROVED"})
+
+    gw.paypal = sandbox(handler)
+    gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    order = gw.ledger.get_order("PP-ORDER-1")
+    assert order["status"] == "outcome_unknown"  # PayPal order id kept so it can be checked later
+    gw.cancel("PP-ORDER-1")
+    assert gw.budget(mandate)["committed"] == "14.99"  # cancel can't release money that may be gone
+
+
+def test_saved_wallet_refused_by_paypal_releases_budget(gw, mandate):
+    _vault(gw, mandate)
+    gw.paypal = sandbox(lambda r: httpx.Response(422, json={"name": "UNPROCESSABLE_ENTITY"}))
+    r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    assert r["rules"] == ["paypal.error"]
+    assert gw.budget(mandate)["committed"] == "0.00"  # PayPal said no, so nothing moved

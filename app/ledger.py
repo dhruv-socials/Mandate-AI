@@ -18,7 +18,9 @@ from .models import utcnow
 
 GENESIS = "0" * 64
 # Order states that count against the budget.
-COMMITTED_STATES = ("reserved", "awaiting_approval", "captured")
+# Orders whose amount counts against the mandate budget. "outcome_unknown": a saved-wallet
+# payment PayPal may have taken without telling us; held until it is checked with PayPal.
+COMMITTED_STATES = ("reserved", "awaiting_approval", "captured", "outcome_unknown")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mandates (

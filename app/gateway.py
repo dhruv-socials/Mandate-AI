@@ -22,7 +22,7 @@ from .config import settings
 from .crypto import Identity, SignatureError, canonical_json, sha256_hex, verify_jws
 from .ledger import Ledger
 from .models import CartMandate, Constraints, IntentMandate, PaymentMandate, PurchaseRequest, utcnow
-from .paypal import PayPalClient, PayPalError
+from .paypal import OrderResult, PayPalClient, PayPalError
 from .policy import Decision, evaluate
 
 REQUEST_MAX_AGE = timedelta(minutes=5)
@@ -216,11 +216,27 @@ class MandateGateway:
         # 5. PayPal
         use_vault = self.vault_enabled and decision.outcome == "allow" and bool(row["vault_id"])
         save_wallet = self.vault_enabled and decision.outcome == "allow" and not row["vault_id"]
+        created: OrderResult | None = None
         try:
-            res = self.paypal.create_order(cart, pm.id, pm.id, vault_id=row["vault_id"] if use_vault else None, save_wallet=save_wallet)
+            res = created = self.paypal.create_order(cart, pm.id, pm.id, vault_id=row["vault_id"] if use_vault else None, save_wallet=save_wallet)
             if use_vault and res.status != "COMPLETED":
                 res = self.paypal.capture(res.order_id, pm.id)
         except PayPalError as exc:
+            if use_vault and exc.ambiguous:
+                # A saved-wallet payment needs no buyer step, so PayPal may have charged even
+                # though we got no answer. Releasing the budget could let the agent spend the
+                # same money twice, so hold it (and refuse cancel) until checked with PayPal.
+                # Retrying with the same request id later returns the real outcome.
+                self.ledger.update_order(pm.id, status="outcome_unknown",
+                                         paypal_order_id=created.order_id if created else None)
+                self.ledger.append_event("paypal.outcome_unknown", {
+                    "error": str(exc), "status": exc.status, "details": exc.details,
+                    "paypal_order_id": created.order_id if created else None, "amount": str(cart.total),
+                }, mandate_id, pm.id)
+                return _result("error", amount=str(cart.total), rules=["paypal.outcome_unknown"], reasons=[
+                    "PayPal didn't confirm this saved-wallet payment, so the amount stays reserved until it's checked with PayPal."])
+            # PayPal certainly did nothing, or nothing was charged: without a saved wallet,
+            # money only moves when we call capture, which we haven't.
             self.ledger.update_order(pm.id, status="failed")
             self.ledger.append_event("paypal.error", {"error": str(exc), "status": exc.status, "details": exc.details}, mandate_id, pm.id)
             return _result("error", reasons=[f"PayPal error: {exc}"], rules=["paypal.error"])

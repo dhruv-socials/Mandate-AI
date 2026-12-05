@@ -239,6 +239,7 @@ const ORDER_STATUS = {
   cancelled: ["Declined", "st-muted"],
   failed: ["Failed", "st-stop"],
   reserved: ["Processing", "st-muted"],
+  outcome_unknown: ["Checking with PayPal", "st-wait"],
 };
 
 function rowHTML(it) {
@@ -490,6 +491,7 @@ const EVENT_NAMES = {
   "paypal.cancelled": "Order declined",
   "paypal.capture_refused": "Capture refused",
   "paypal.error": "PayPal error",
+  "paypal.outcome_unknown": "PayPal didn't confirm",
   "agent.run": "Agent run",
   "agent.scripted_run": "Demo run",
 };
