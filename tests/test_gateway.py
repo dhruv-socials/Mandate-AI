@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from app import attacks
@@ -207,7 +208,7 @@ def test_sandbox_persistent_timeout_on_normal_order_releases_budget(gw, mandate)
     assert gw.budget(mandate)["committed"] == "0.00"
 
 
-def test_sandbox_capture_failure_can_be_retried(gw, mandate):
+def test_sandbox_capture_failure_can_be_retried(gw, mandate, clock):
     state = {"capture_calls": 0}
 
     def handler(request):
@@ -224,7 +225,10 @@ def test_sandbox_capture_failure_can_be_retried(gw, mandate):
     assert first["status"] == "error"
     assert gw.ledger.get_order(r["order_id"])["status"] == "capturing"  # PayPal may have captured: held
     assert gw.budget(mandate)["committed"] == "14.99"
-    second = gw.complete_approval(r["order_id"])
+    assert gw.complete_approval(r["order_id"])["status"] == "processing"  # might still be in flight
+    from app.gateway import CAPTURE_IN_FLIGHT
+    clock["now"] += CAPTURE_IN_FLIGHT + timedelta(seconds=1)
+    second = gw.complete_approval(r["order_id"])  # retry: same idempotency key, so safe
     assert second["status"] == "captured" and second["capture_id"] == "PP-CAP-1"
 
 

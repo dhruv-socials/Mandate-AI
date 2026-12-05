@@ -5,6 +5,7 @@ Real mode uses:
   POST /v2/checkout/orders                    create order (PayPal-Request-Id = Payment Mandate id)
   POST /v2/checkout/orders/{id}/capture       capture after buyer approval
   GET  /v2/checkout/orders/{id}               read status / saved-wallet vault id
+  POST /v1/notifications/verify-webhook-signature   check a webhook really came from PayPal
 
 Saved wallet ("vault"): the first approved order can save the buyer's PayPal wallet
 (store_in_vault=ON_SUCCESS). Later in-mandate purchases then pay with vault_id and need
@@ -14,19 +15,21 @@ must approve them on PayPal. Saving wallets must be enabled for your sandbox app
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Mapping, Protocol
 
 import httpx
 
 from .config import settings
-from .models import CartMandate
+from .models import CartMandate, utcnow
 
 
 class PayPalError(Exception):
@@ -71,6 +74,22 @@ class PayPalClient(Protocol):
     def lookup(self, order_id: str) -> OrderResult | None:
         """Read an order's current state without changing it. None: PayPal has no such order."""
         ...
+
+    def verify_webhook(self, headers: Mapping[str, str], body: bytes) -> bool:
+        """True only if PayPal confirms it sent this webhook. Raises PayPalError if it can't tell now."""
+        ...
+
+
+log = logging.getLogger(__name__)
+
+# PayPal retries a delivery for up to 3 days. Older transmissions are refused, so a
+# captured genuine delivery can't be replayed once its event id has been forgotten
+# (the gateway remembers ids for longer than this: WEBHOOK_RETENTION).
+WEBHOOK_MAX_AGE = timedelta(days=4)
+
+# Headers PayPal signs every webhook delivery with.
+WEBHOOK_HEADERS = ("paypal-auth-algo", "paypal-cert-url", "paypal-transmission-id",
+                   "paypal-transmission-sig", "paypal-transmission-time")
 
 
 def _money(v: Decimal, currency: str) -> dict:
@@ -134,7 +153,8 @@ def _parse_order(data: dict) -> OrderResult:
 class SandboxPayPal:
     mode = "sandbox"
 
-    def __init__(self, client_id: str, client_secret: str, base_url: str, *, transport: httpx.BaseTransport | None = None):
+    def __init__(self, client_id: str, client_secret: str, base_url: str, *, webhook_id: str = "",
+                 transport: httpx.BaseTransport | None = None):
         if not client_id or not client_secret:
             raise PayPalError("PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are required in sandbox mode")
         self._auth = (client_id, client_secret)
@@ -143,6 +163,7 @@ class SandboxPayPal:
         self._token_exp = 0.0
         self._lock = threading.Lock()
         self.retry_delay = 0.5  # seconds before the single retry of an ambiguous call
+        self.webhook_id = webhook_id  # from the PayPal developer dashboard; empty = webhooks off
 
     def _access_token(self) -> str:
         """Fetch or reuse an OAuth token. Failures here never reach the orders API, so are never ambiguous."""
@@ -223,6 +244,54 @@ class SandboxPayPal:
                 return None
             raise
         return _parse_or_raise(data)
+
+    def verify_webhook(self, headers, body) -> bool:
+        if not self.webhook_id:
+            log.warning("Rejected a PayPal webhook: PAYPAL_WEBHOOK_ID is not set")
+            return False
+        h = {k.lower(): v for k, v in headers.items()}
+        if not all(h.get(k) for k in WEBHOOK_HEADERS):
+            return False
+        try:
+            sent = datetime.fromisoformat(h["paypal-transmission-time"].replace("Z", "+00:00"))
+            age = utcnow() - sent
+        except (ValueError, TypeError):  # unparseable, or no timezone
+            return False
+        if not timedelta(hours=-1) < age < WEBHOOK_MAX_AGE:
+            return False
+        try:
+            raw = body.decode("utf-8")
+            if not isinstance(json.loads(raw), dict):
+                return False
+        except (UnicodeDecodeError, *_BAD_JSON):
+            return False
+        meta = {
+            "auth_algo": h["paypal-auth-algo"], "cert_url": h["paypal-cert-url"],
+            "transmission_id": h["paypal-transmission-id"], "transmission_sig": h["paypal-transmission-sig"],
+            "transmission_time": h["paypal-transmission-time"], "webhook_id": self.webhook_id,
+        }
+        # The event must be passed exactly as received: re-serialising it can change bytes
+        # (key order, spacing, number format) and PayPal then reports a failed signature.
+        payload = json.dumps(meta)[:-1] + ', "webhook_event": ' + raw + "}"
+        try:
+            r = self._http.post("/v1/notifications/verify-webhook-signature", content=payload.encode("utf-8"),
+                                headers={"Authorization": f"Bearer {self._access_token()}", "Content-Type": "application/json"})
+        except httpx.HTTPError as exc:
+            raise PayPalError(f"Could not reach PayPal to verify a webhook: {exc}") from exc
+        if r.status_code == 401:
+            with self._lock:
+                self._token = None
+        if r.status_code == 400:  # PayPal rejected the delivery's fields: not genuine
+            return False
+        if r.status_code != 200:
+            raise PayPalError("PayPal webhook verification failed", r.status_code, _details(r))
+        try:
+            ok = r.json().get("verification_status") == "SUCCESS"
+        except (*_BAD_JSON, AttributeError) as exc:
+            raise PayPalError("PayPal returned an unreadable webhook verification", r.status_code, r.text[:500]) from exc
+        if not ok:
+            log.warning("PayPal did not verify a webhook signature (forged, or PAYPAL_WEBHOOK_ID is wrong)")
+        return ok
 
 
 def _details(r: httpx.Response) -> Any:
@@ -326,6 +395,9 @@ class MockPayPal:
         o = self.get_order(order_id)
         return self._result(o) if o else None
 
+    def verify_webhook(self, headers, body) -> bool:
+        return False  # the offline mock never sends webhooks, so nothing is genuine
+
     def create_order(self, cart, request_id, custom_id, *, vault_id=None, save_wallet=False) -> OrderResult:
         with self._lock:
             existing = self._get_by_request(request_id)
@@ -372,5 +444,6 @@ class MockPayPal:
 def make_client(data_dir: Path | None = None) -> PayPalClient:
     """Sandbox client, or the offline mock (persisted under data_dir when given)."""
     if settings.paypal_mode == "sandbox":
-        return SandboxPayPal(settings.paypal_client_id, settings.paypal_client_secret, settings.paypal_base_url)
+        return SandboxPayPal(settings.paypal_client_id, settings.paypal_client_secret, settings.paypal_base_url,
+                             webhook_id=settings.paypal_webhook_id)
     return MockPayPal(data_dir / "mock_paypal.db" if data_dir is not None else None)

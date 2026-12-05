@@ -21,7 +21,7 @@ from typing import Any
 from .catalog import LocalCatalog, Merchant, UnknownProduct
 from .config import settings
 from .crypto import Identity, SignatureError, canonical_json, sha256_hex, verify_jws
-from .ledger import Ledger
+from .ledger import COMMITTED_STATES, Ledger
 from .models import CartMandate, Constraints, IntentMandate, PaymentMandate, PurchaseRequest, utcnow
 from .paypal import OrderResult, PayPalClient, PayPalError
 from .policy import Decision, evaluate
@@ -37,12 +37,17 @@ NONCE_RETENTION = REQUEST_MAX_AGE + MAX_FUTURE_SKEW + timedelta(minutes=5)
 # Far longer than any PayPal call can take (2 attempts x 30 s timeout + token fetch), so an
 # order still `reserved` after this belongs to a process that died mid-purchase.
 STUCK_AFTER = timedelta(minutes=10)
+# A capture call takes at most ~95 s (see STUCK_AFTER). A `capturing` order younger than
+# this is assumed to have a capture in flight, so nobody starts a second one.
+CAPTURE_IN_FLIGHT = timedelta(minutes=2)
 # Approvals expire after `approval_timeout`; the sweeper waits this much longer, so a
 # capture that started just before the deadline finishes before the budget is released.
 APPROVAL_GRACE = STUCK_AFTER
 # How long after a payment became unclear (measured from that moment, not from the
 # purchase) before asking PayPal about it, so a capture still being processed has landed.
 OUTCOME_CHECK_DELAY = STUCK_AFTER
+# PayPal retries a webhook delivery for up to 3 days; remember event ids a bit longer.
+WEBHOOK_RETENTION = timedelta(days=7)
 # PayPal order statuses meaning "exists, but no money has been captured".
 _NOT_CAPTURED = ("CREATED", "SAVED", "APPROVED", "PAYER_ACTION_REQUIRED", "VOIDED")
 
@@ -51,6 +56,22 @@ log = logging.getLogger(__name__)
 
 def _result(status: str, **kw: Any) -> dict:
     return {"status": status, **kw}
+
+
+def _dig(d: Any, *keys: str) -> Any:
+    """d[k1][k2]..., or None if any level is missing or not a dict (webhook bodies vary)."""
+    for k in keys:
+        if not isinstance(d, dict):
+            return None
+        d = d.get(k)
+    return d
+
+
+def _decimal(v: Any) -> Decimal | None:
+    try:
+        return Decimal(str(v)) if v is not None else None
+    except ArithmeticError:
+        return None
 
 
 class MandateGateway:
@@ -251,8 +272,10 @@ class MandateGateway:
                 # though we got no answer. Releasing the budget could let the agent spend the
                 # same money twice, so hold it (and refuse cancel) until checked with PayPal.
                 # Retrying with the same request id later returns the real outcome.
-                self.ledger.update_order(pm.id, status="outcome_unknown",
-                                         paypal_order_id=created.order_id if created else None)
+                # Conditional: a webhook may already have recorded the real capture meanwhile.
+                if not self.ledger.transition(pm.id, "reserved", status="outcome_unknown",
+                                              paypal_order_id=created.order_id if created else None) and created:
+                    self.ledger.transition(pm.id, "outcome_unknown", paypal_order_id=created.order_id)
                 self.ledger.append_event("paypal.outcome_unknown", {
                     "error": str(exc), "status": exc.status, "details": exc.details,
                     "paypal_order_id": created.order_id if created else None, "amount": str(cart.total),
@@ -261,14 +284,18 @@ class MandateGateway:
                     "PayPal didn't confirm this saved-wallet payment, so the amount stays reserved until it's checked with PayPal."])
             # PayPal certainly did nothing, or nothing was charged: without a saved wallet,
             # money only moves when we call capture, which we haven't.
-            self.ledger.update_order(pm.id, status="failed")
+            self.ledger.transition(pm.id, "reserved", status="failed")  # unless already moved on
             self.ledger.append_event("paypal.error", {"error": str(exc), "status": exc.status, "details": exc.details}, mandate_id, pm.id)
             return _result("error", reasons=[f"PayPal error: {exc}"], rules=["paypal.error"])
 
         product = cart.items[0].name
         if res.status == "COMPLETED":
-            self.ledger.update_order(pm.id, paypal_order_id=res.order_id, status="captured", capture_id=res.capture_id)
-            self.ledger.append_event("paypal.captured", {"order_id": res.order_id, "capture_id": res.capture_id, "amount": str(cart.total), "autonomous": True}, mandate_id, res.order_id)
+            if self.ledger.transition(pm.id, "reserved", paypal_order_id=res.order_id, status="captured", capture_id=res.capture_id):
+                self.ledger.append_event("paypal.captured", {"order_id": res.order_id, "capture_id": res.capture_id, "amount": str(cart.total), "autonomous": True}, mandate_id, res.order_id)
+            elif (self.ledger.get_order_by_payment_mandate(pm.id) or {}).get("status") != "captured":
+                # The sweeper moved it on while PayPal answered. Money moved: record the truth.
+                self.ledger.update_order(pm.id, paypal_order_id=res.order_id, status="captured", capture_id=res.capture_id)
+                self.ledger.append_event("paypal.late_capture", {"order_id": res.order_id, "amount": str(cart.total)}, mandate_id, res.order_id)
             return _result("captured", order_id=res.order_id, capture_id=res.capture_id, amount=str(cart.total), product=product,
                            reasons=decision.reasons, rules=decision.rules, autonomous=True)
 
@@ -306,9 +333,21 @@ class MandateGateway:
             if status == "awaiting_approval":
                 self.ledger.transition(pm_id, "awaiting_approval", status="expired")
             refusal = "approval window passed"
+        elif status == "capturing" and utcnow() - datetime.fromisoformat(order["updated_at"]) < CAPTURE_IN_FLIGHT:
+            # Another capture (e.g. from the webhook) is running right now: don't start a second.
+            return _result("processing", order_id=paypal_order_id, amount=order["amount"],
+                           reasons=["The payment is being completed."])
         # Claim the order before calling PayPal, so neither the sweeper nor cancel() can
         # release its budget while the capture is in flight.
         elif not self.ledger.transition(pm_id, status, status="capturing"):
+            # Someone else (the webhook or the return URL) got there first. Report their
+            # progress instead of a refusal: the buyer's payment is going through.
+            current = self.ledger.get_order_by_payment_mandate(pm_id) or {}
+            if current.get("status") == "captured":
+                return _result("captured", order_id=paypal_order_id, capture_id=current["capture_id"], amount=order["amount"])
+            if current.get("status") == "capturing":
+                return _result("processing", order_id=paypal_order_id, amount=order["amount"],
+                               reasons=["The payment is being completed."])
             refusal = "order changed while starting the capture"
         if refusal:
             self.ledger.append_event("paypal.capture_refused", {"reason": refusal}, order["mandate_id"], paypal_order_id)
@@ -322,6 +361,9 @@ class MandateGateway:
             self.ledger.append_event("paypal.error", {"error": str(exc), "status": exc.status, "details": exc.details, "ambiguous": exc.ambiguous}, order["mandate_id"], paypal_order_id)
             return _result("error", reasons=[f"PayPal error: {exc}"], rules=["paypal.error"])
         if not self.ledger.transition(pm_id, "capturing", status="captured", capture_id=res.capture_id):
+            current = self.ledger.get_order_by_payment_mandate(pm_id)
+            if current and current["status"] == "captured":  # a webhook recorded it first
+                return _result("captured", order_id=paypal_order_id, capture_id=current["capture_id"], amount=order["amount"])
             # The process stalled so long that the sweeper moved the order on. Money did
             # move, so record the truth anyway and leave a trace for review.
             self.ledger.update_order(pm_id, status="captured", capture_id=res.capture_id)
@@ -331,6 +373,126 @@ class MandateGateway:
             self.ledger.append_event("paypal.wallet_saved", {"vault_id_hash": sha256_hex(res.vault_id)}, order["mandate_id"], paypal_order_id)
         self.ledger.append_event("paypal.captured", {"order_id": paypal_order_id, "capture_id": res.capture_id, "amount": order["amount"], "autonomous": False}, order["mandate_id"], paypal_order_id)
         return _result("captured", order_id=paypal_order_id, capture_id=res.capture_id, amount=order["amount"])
+
+    # ------------------------------------------------------------------ PayPal webhooks
+    def handle_webhook(self, event: Any) -> dict:
+        """Apply a PayPal webhook event. The caller MUST have verified it with PayPal first.
+
+        Webhooks are how we learn about things that happen at PayPal without us: a buyer who
+        approved but never came back, a payment we got no answer about, refunds. Every
+        handler is idempotent, and event ids are remembered because PayPal retries.
+        """
+        if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]:
+            return {"action": "ignored", "reason": "not a webhook event"}
+        event_id, event_type = event["id"], event.get("event_type")
+        if not self.ledger.claim_webhook(event_id):
+            return {"action": "duplicate"}
+        resource = event.get("resource") if isinstance(event.get("resource"), dict) else {}
+        handlers = {
+            "CHECKOUT.ORDER.APPROVED": self._wh_order_approved,
+            "PAYMENT.CAPTURE.COMPLETED": self._wh_capture_completed,
+            "PAYMENT.CAPTURE.DENIED": self._wh_capture_denied,
+            "PAYMENT.CAPTURE.REFUNDED": lambda res, eid: self._wh_money_returned(res, eid, "paypal.refunded"),
+            "PAYMENT.CAPTURE.REVERSED": lambda res, eid: self._wh_money_returned(res, eid, "paypal.reversed"),
+        }
+        handler = handlers.get(event_type)
+        try:
+            return handler(resource, event_id) if handler else {"action": "ignored", "reason": f"{event_type} is not used"}
+        except Exception:
+            self.ledger.forget_webhook(event_id)  # so PayPal's retry runs it again
+            raise
+
+    def _order_for_payment(self, res: dict) -> dict | None:
+        """Our order for a capture/refund resource: by custom_id (= Payment Mandate id), then
+        by PayPal order id, then by capture id (refunds point at their capture)."""
+        pm_id = res.get("custom_id")
+        if isinstance(pm_id, str) and pm_id and (order := self.ledger.get_order_by_payment_mandate(pm_id)):
+            return order
+        order_id = _dig(res, "supplementary_data", "related_ids", "order_id")
+        if isinstance(order_id, str) and order_id and (order := self.ledger.get_order(order_id)):
+            return order
+        for link in res.get("links") or []:
+            if isinstance(link, dict) and link.get("rel") == "up" and isinstance(link.get("href"), str):
+                if order := self.ledger.get_order_by_capture(link["href"].rstrip("/").rsplit("/", 1)[-1]):
+                    return order
+        return None
+
+    def _wh_order_approved(self, res: dict, event_id: str) -> dict:
+        """The buyer approved on PayPal but may never have come back to /paypal/return."""
+        order = self.ledger.get_order(res["id"]) if isinstance(res.get("id"), str) else None
+        if not order:
+            return {"action": "ignored", "reason": "no matching order"}
+        if order["status"] != "awaiting_approval":
+            # Includes `capturing`: a capture is already running (usually the buyer's return
+            # URL, which PayPal fires at the same moment). Never start a second one.
+            return {"action": "none", "status": order["status"]}
+        self.ledger.append_event("paypal.webhook", {"event_type": "CHECKOUT.ORDER.APPROVED", "event_id": event_id},
+                                 order["mandate_id"], order["paypal_order_id"])
+        # Same checks as the return URL: mandate still active, inside the approval window.
+        return {"action": "capture", "result": self.complete_approval(order["paypal_order_id"])}
+
+    def _wh_capture_completed(self, res: dict, event_id: str) -> dict:
+        """PayPal says money moved. That is the truth, whatever state we thought the order was in."""
+        order = self._order_for_payment(res)
+        if not order:
+            log.warning("PayPal capture %s matches no order", res.get("id"))
+            return {"action": "ignored", "reason": "no matching order"}
+        pm_id, prev = order["payment_mandate_id"], order["status"]
+        capture_id = res.get("id") if isinstance(res.get("id"), str) else None
+        if prev == "captured":
+            if capture_id and not order["capture_id"]:
+                self.ledger.update_order(pm_id, capture_id=capture_id)
+            return {"action": "none", "status": "captured"}
+        fields: dict[str, Any] = {"status": "captured", "capture_id": capture_id}
+        related = _dig(res, "supplementary_data", "related_ids", "order_id")
+        if not order["paypal_order_id"] and isinstance(related, str) and related:
+            fields["paypal_order_id"] = related  # e.g. an unclear saved-wallet create
+        self.ledger.update_order(pm_id, **fields)
+        paypal_amount = _dig(res, "amount", "value")
+        payload = {"order_id": fields.get("paypal_order_id", order["paypal_order_id"]), "capture_id": capture_id,
+                   "amount": order["amount"], "paypal_amount": paypal_amount, "previous_status": prev,
+                   "source": "webhook", "event_id": event_id}
+        if paypal_amount is not None and _decimal(paypal_amount) != Decimal(order["amount"]):
+            payload["amount_mismatch"] = True
+        # Captured after we had released its budget: the mandate may now be over its limit.
+        # Should never happen; recorded loudly so it can be investigated.
+        released = prev not in COMMITTED_STATES
+        self.ledger.append_event("paypal.capture_after_release" if released else "paypal.captured", payload,
+                                 order["mandate_id"], payload["order_id"] or pm_id)
+        if released:
+            log.error("PayPal captured order %s after its budget was released (%s)", pm_id, prev)
+        return {"action": "recorded_capture", "previous_status": prev}
+
+    def _wh_capture_denied(self, res: dict, event_id: str) -> dict:
+        order = self._order_for_payment(res)
+        if not order:
+            return {"action": "ignored", "reason": "no matching order"}
+        prev = order["status"]
+        if prev == "outcome_unknown":  # the unclear payment never happened
+            moved = self.ledger.transition(order["payment_mandate_id"], prev, status="failed")
+        elif prev == "captured" and order["capture_id"] and res.get("id") == order["capture_id"]:
+            # We recorded this capture while PayPal still had it PENDING; it was then denied,
+            # so no money moved after all.
+            moved = self.ledger.transition(order["payment_mandate_id"], prev, status="failed")
+        elif prev == "capturing":  # the buyer can still be asked to pay
+            moved = self.ledger.transition(order["payment_mandate_id"], prev, status="awaiting_approval")
+        else:
+            return {"action": "none", "status": prev}
+        if moved:
+            self.ledger.append_event("paypal.capture_denied", {"previous_status": prev, "event_id": event_id},
+                                     order["mandate_id"], order["paypal_order_id"] or order["payment_mandate_id"])
+        return {"action": "recorded_denial" if moved else "none", "previous_status": prev}
+
+    def _wh_money_returned(self, res: dict, event_id: str, event_type: str) -> dict:
+        """Refund or chargeback. Audit only: the amount stays counted against the budget
+        (never over-spends). Giving budget back on refunds is a product decision (roadmap #12)."""
+        order = self._order_for_payment(res)
+        if not order:
+            return {"action": "ignored", "reason": "no matching order"}
+        self.ledger.append_event(event_type, {"paypal_id": res.get("id"), "amount": _dig(res, "amount", "value"),
+                                              "status": res.get("status"), "event_id": event_id},
+                                 order["mandate_id"], order["paypal_order_id"] or order["payment_mandate_id"])
+        return {"action": "recorded", "event": event_type}
 
     # ------------------------------------------------------------------ housekeeping
     def cleanup(self, now: datetime | None = None) -> dict:
@@ -347,6 +509,7 @@ class MandateGateway:
         """
         now = now or utcnow()
         result = {"nonces_pruned": self.ledger.prune_nonces(now - NONCE_RETENTION),
+                  "webhooks_pruned": self.ledger.prune_webhooks(now - WEBHOOK_RETENTION),
                   "orders_expired": 0, "outcomes_held": 0, "outcomes_resolved": 0}
         for order in self.ledger.orders_in_status(("reserved", "awaiting_approval", "capturing", "outcome_unknown")):
             try:

@@ -80,7 +80,7 @@ For every purchase the gateway:
 **When things go wrong**, reserved budget is released only when no money can have moved:
 
 - PayPal refuses, or can't be reached: the budget is released. A call that gets no reliable answer is retried once with the same idempotency key, so PayPal can't act twice.
-- A saved-wallet payment or a capture gets no reliable answer: the amount stays reserved until PayPal confirms what happened.
+- A saved-wallet payment or a capture gets no reliable answer: the amount stays reserved until PayPal confirms what happened, by a later lookup or a [webhook](#recommended-paypal-webhooks).
 - A background job (every `CLEANUP_INTERVAL_SECONDS`, default 5 minutes) expires orders not approved within `APPROVAL_TIMEOUT_MINUTES` (default 3 hours) and orders left behind by a crash. It asks PayPal about unclear saved-wallet payments, and prunes used nonces.
 
 ## Red-team results
@@ -148,6 +148,23 @@ Mock mode needs no accounts. PayPal is replaced by an offline checkout simulator
 
 4. Restart the server. Purchases now create real sandbox orders through `POST /v2/checkout/orders`. **Approve on PayPal** opens PayPal's sandbox approval page, and PayPal redirects back to `/paypal/return`, where the gateway captures the order.
 
+### Recommended: PayPal webhooks
+
+Webhooks tell the gateway about things that happen at PayPal without it: a buyer who approved but closed the browser before returning, a payment PayPal didn't confirm at the time, refunds and chargebacks.
+
+1. In your sandbox app, under *Webhooks*, add `{PUBLIC_BASE_URL}/paypal/webhook`. PayPal must be able to reach it, so use a tunnel (for example `cloudflared` or `ngrok`) when running locally.
+2. Subscribe to `Checkout order approved`, `Payment capture completed`, `Payment capture denied`, `Payment capture refunded` and `Payment capture reversed`.
+3. Set `PAYPAL_WEBHOOK_ID` in `.env` to the id PayPal shows for the webhook, then restart.
+
+Every delivery is checked with PayPal's `verify-webhook-signature` API before anything changes, and repeated deliveries are ignored. Without `PAYPAL_WEBHOOK_ID`, and in mock mode, every webhook is rejected.
+
+| Event | What the gateway does |
+| --- | --- |
+| Checkout order approved | Captures the order, with the same checks as the return URL (mandate still active, approval window not passed) |
+| Payment capture completed | Records the payment, including one whose outcome was unclear |
+| Payment capture denied | Releases the budget of an unclear payment that PayPal denied |
+| Payment capture refunded / reversed | Adds it to the audit log. The amount still counts against the mandate |
+
 ### Optional: autonomous in-limit purchases with a saved wallet
 
 Set `VAULT_ENABLED=true` to save the buyer's PayPal wallet on the first approved order (`store_in_vault: ON_SUCCESS`, `usage_type: MERCHANT`). Later purchases within the mandate and below the step-up threshold then pay with `vault_id` and capture without a redirect. Purchases above the threshold never use the saved wallet.
@@ -210,6 +227,7 @@ Interactive docs at <http://localhost:8000/docs>.
 | `GET` | `/api/evidence/{order_id}` | Dispute evidence bundle for a payment |
 | `GET` | `/api/ledger/verify` | Verify the audit hash chain |
 | `GET` | `/paypal/return`, `/paypal/cancel` | PayPal redirect handlers |
+| `POST` | `/paypal/webhook` | PayPal event notifications (signature verified with PayPal) |
 
 A purchase returns one of `captured`, `awaiting_approval`, `step_up_required`, `duplicate`, `denied` or `error`, with `reasons` (for people) and `rules` (for code).
 

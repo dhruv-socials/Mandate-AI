@@ -11,6 +11,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from . import attacks
@@ -21,7 +22,7 @@ from .config import settings
 from .container import get_gateway
 from .crypto import b64url_decode
 from .models import Constraints
-from .paypal import MockPayPal
+from .paypal import MockPayPal, PayPalError
 
 STATIC = Path(__file__).parent / "static"
 
@@ -296,6 +297,29 @@ def paypal_cancel(token: str) -> RedirectResponse:
     except KeyError:
         pass
     return RedirectResponse(f"/?paypal=cancelled&order={token}", status_code=303)
+
+
+MAX_WEBHOOK_BYTES = 256 * 1024  # PayPal events are a few KB
+
+
+@app.post("/paypal/webhook", include_in_schema=False)
+async def paypal_webhook(request: Request) -> JSONResponse:
+    """PayPal event notifications. Nothing is trusted until PayPal confirms the signature.
+
+    400: not genuine. 503: couldn't verify right now. PayPal retries every non-2xx
+    answer for up to 3 days, so a genuine event that failed is delivered again.
+    """
+    body = await request.body()
+    if len(body) > MAX_WEBHOOK_BYTES:
+        return JSONResponse({"error": "too large"}, status_code=413)
+    gw = get_gateway()
+    try:
+        genuine = await run_in_threadpool(gw.paypal.verify_webhook, dict(request.headers), body)
+    except PayPalError:
+        return JSONResponse({"error": "could not verify the webhook right now"}, status_code=503)
+    if not genuine:
+        return JSONResponse({"error": "webhook signature not verified"}, status_code=400)
+    return JSONResponse(await run_in_threadpool(gw.handle_webhook, json.loads(body)))
 
 
 # ----------------------------------------------------------------------------- offline mock checkout

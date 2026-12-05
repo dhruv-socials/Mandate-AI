@@ -64,6 +64,10 @@ CREATE TABLE IF NOT EXISTS nonces (
     seen_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_nonces_seen_at ON nonces(seen_at);
+CREATE TABLE IF NOT EXISTS webhook_events (
+    id TEXT PRIMARY KEY,          -- PayPal's event id (WH-...); PayPal retries deliveries
+    received_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
@@ -203,6 +207,29 @@ class Ledger:
         """
         with self._lock:
             return self._conn.execute("DELETE FROM nonces WHERE seen_at < ?", (_ts(seen_before),)).rowcount
+
+    def webhook_seen(self, event_id: str) -> bool:
+        with self._lock:
+            return self._conn.execute("SELECT 1 FROM webhook_events WHERE id = ?", (event_id,)).fetchone() is not None
+
+    def claim_webhook(self, event_id: str) -> bool:
+        """Record an event id. False if it was already recorded (a repeated delivery)."""
+        with self._lock:
+            cur = self._conn.execute("INSERT OR IGNORE INTO webhook_events (id, received_at) VALUES (?,?)", (event_id, _ts(utcnow())))
+        return cur.rowcount == 1
+
+    def forget_webhook(self, event_id: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM webhook_events WHERE id = ?", (event_id,))
+
+    def prune_webhooks(self, received_before: datetime) -> int:
+        with self._lock:
+            return self._conn.execute("DELETE FROM webhook_events WHERE received_at < ?", (_ts(received_before),)).rowcount
+
+    def get_order_by_capture(self, capture_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM orders WHERE capture_id = ?", (capture_id,)).fetchone()
+        return dict(row) if row else None
 
     def count_nonces(self) -> int:
         with self._lock:

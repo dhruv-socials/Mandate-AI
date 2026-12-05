@@ -497,6 +497,11 @@ const EVENT_NAMES = {
   "paypal.outcome_resolved": "PayPal outcome checked",
   "paypal.order_abandoned": "Order abandoned",
   "paypal.late_capture": "Captured after a delay",
+  "paypal.webhook": "PayPal notification",
+  "paypal.capture_after_release": "Captured after budget was released",
+  "paypal.capture_denied": "Payment denied by PayPal",
+  "paypal.refunded": "Refunded",
+  "paypal.reversed": "Reversed (chargeback)",
   "order.expired": "Order expired",
   "agent.run": "Agent run",
   "agent.scripted_run": "Demo run",
@@ -924,6 +929,7 @@ function handleReturn() {
   if (!status) return;
   const msg = {
     captured: ["Payment approved and captured on PayPal.", true],
+    processing: ["Payment approved. PayPal is completing it now.", true],
     cancelled: ["You declined on PayPal. Nothing was charged.", true],
     denied: ["That order can no longer be paid.", false],
     error: ["PayPal returned an error. See the payment details.", false],
