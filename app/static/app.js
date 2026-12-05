@@ -239,7 +239,9 @@ const ORDER_STATUS = {
   cancelled: ["Declined", "st-muted"],
   failed: ["Failed", "st-stop"],
   reserved: ["Processing", "st-muted"],
+  capturing: ["Paying", "st-wait"],
   outcome_unknown: ["Checking with PayPal", "st-wait"],
+  expired: ["Expired", "st-muted"],
 };
 
 function rowHTML(it) {
@@ -400,7 +402,7 @@ function renderActivity() {
     || (f === "paid" && it.kind === "order" && it.status === "captured")
     || (f === "waiting" && it.kind === "order" && it.status === "awaiting_approval")
     || (f === "blocked" && it.kind === "denial")
-    || (f === "declined" && it.kind === "order" && (it.status === "cancelled" || it.status === "failed"));
+    || (f === "declined" && it.kind === "order" && (it.status === "cancelled" || it.status === "failed" || it.status === "expired"));
   const items = all.filter(match);
   const groups = [];
   for (const it of items) {
@@ -414,7 +416,7 @@ function renderActivity() {
     ["paid", "Paid", count((i) => i.kind === "order" && i.status === "captured")],
     ["waiting", "Waiting", count((i) => i.kind === "order" && i.status === "awaiting_approval")],
     ["blocked", "Blocked", count((i) => i.kind === "denial")],
-    ["declined", "Declined", count((i) => i.kind === "order" && (i.status === "cancelled" || i.status === "failed"))],
+    ["declined", "Declined", count((i) => i.kind === "order" && (i.status === "cancelled" || i.status === "failed" || i.status === "expired"))],
   ];
   $("#v-activity").innerHTML = `<div class="filters" role="tablist">${filters.map(([id, label, n]) =>
       `<button class="filter ${f === id ? "is-active" : ""}" data-filter="${id}" role="tab" aria-selected="${f === id}">${label} ${n ? `<span style="opacity:.6">${n}</span>` : ""}</button>`).join("")}</div>
@@ -492,6 +494,10 @@ const EVENT_NAMES = {
   "paypal.capture_refused": "Capture refused",
   "paypal.error": "PayPal error",
   "paypal.outcome_unknown": "PayPal didn't confirm",
+  "paypal.outcome_resolved": "PayPal outcome checked",
+  "paypal.order_abandoned": "Order abandoned",
+  "paypal.late_capture": "Captured after a delay",
+  "order.expired": "Order expired",
   "agent.run": "Agent run",
   "agent.scripted_run": "Demo run",
 };

@@ -77,6 +77,12 @@ For every purchase the gateway:
    - **Outside the mandate:** nothing reaches PayPal. The agent gets machine-readable reasons and can re-plan.
 6. Appends every step to a hash-chained audit log. Any payment exports a dispute evidence bundle containing all three signed records, the policy decision and the PayPal ids, verifiable offline.
 
+**When things go wrong**, reserved budget is released only when no money can have moved:
+
+- PayPal refuses, or can't be reached: the budget is released. A call that gets no reliable answer is retried once with the same idempotency key, so PayPal can't act twice.
+- A saved-wallet payment or a capture gets no reliable answer: the amount stays reserved until PayPal confirms what happened.
+- A background job (every `CLEANUP_INTERVAL_SECONDS`, default 5 minutes) expires orders not approved within `APPROVAL_TIMEOUT_MINUTES` (default 3 hours) and orders left behind by a crash. It asks PayPal about unclear saved-wallet payments, and prunes used nonces.
+
 ## Red-team results
 
 `python -m redteam.run_redteam` runs 14 attacks, each on its own throwaway mandate, then an independent oracle re-checks every order against its signed constraints.

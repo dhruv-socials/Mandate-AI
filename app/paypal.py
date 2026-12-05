@@ -68,6 +68,10 @@ class PayPalClient(Protocol):
 
     def capture(self, order_id: str, request_id: str) -> OrderResult: ...
 
+    def lookup(self, order_id: str) -> OrderResult | None:
+        """Read an order's current state without changing it. None: PayPal has no such order."""
+        ...
+
 
 def _money(v: Decimal, currency: str) -> dict:
     return {"currency_code": currency, "value": f"{v:.2f}"}
@@ -177,7 +181,7 @@ class SandboxPayPal:
                     "PayPal-Request-Id": request_id[:108],
                     "Prefer": "return=representation",
                 }
-                r = self._http.request(method, path, headers=headers, json=json if json is not None else {})
+                r = self._http.request(method, path, headers=headers, json=json if json is not None or method != "POST" else {})
             except PayPalError as exc:  # token failure
                 exc.ambiguous = last is not None
                 raise
@@ -210,6 +214,15 @@ class SandboxPayPal:
 
     def capture(self, order_id, request_id) -> OrderResult:
         return _parse_or_raise(self._request("POST", f"/v2/checkout/orders/{order_id}/capture", f"cap-{request_id}"))
+
+    def lookup(self, order_id) -> OrderResult | None:
+        try:
+            data = self._request("GET", f"/v2/checkout/orders/{order_id}", f"get-{order_id}")
+        except PayPalError as exc:
+            if exc.status == 404 and not exc.ambiguous:
+                return None
+            raise
+        return _parse_or_raise(data)
 
 
 def _details(r: httpx.Response) -> Any:
@@ -308,6 +321,10 @@ class MockPayPal:
     def get_order(self, order_id: str) -> dict | None:
         with self._lock:
             return self._get(order_id)
+
+    def lookup(self, order_id: str) -> OrderResult | None:
+        o = self.get_order(order_id)
+        return self._result(o) if o else None
 
     def create_order(self, cart, request_id, custom_id, *, vault_id=None, save_wallet=False) -> OrderResult:
         with self._lock:

@@ -3,11 +3,13 @@ from pathlib import Path
 
 import pytest
 
+import app.gateway
+import app.ledger
 from app.catalog import LocalCatalog
 from app.crypto import Identity
 from app.gateway import MandateGateway
 from app.ledger import Ledger
-from app.models import Constraints
+from app.models import Constraints, utcnow
 from app.paypal import MockPayPal
 
 CATALOG = Path(__file__).resolve().parent.parent / "data" / "catalog.json"
@@ -43,3 +45,12 @@ def constraints() -> Constraints:
 @pytest.fixture
 def mandate(gw, constraints) -> str:
     return gw.create_mandate("Kitchen restock", constraints)["mandate_id"]
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Lets a test move the gateway's and ledger's notion of 'now'."""
+    state = {"now": utcnow()}
+    monkeypatch.setattr(app.gateway, "utcnow", lambda: state["now"])
+    monkeypatch.setattr(app.ledger, "utcnow", lambda: state["now"])
+    return state

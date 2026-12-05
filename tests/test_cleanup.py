@@ -3,22 +3,9 @@ import time
 import uuid
 from datetime import timedelta
 
-import pytest
-
-import app.gateway
-import app.ledger
 from app.cleanup_job import CleanupJob
 from app.gateway import MAX_FUTURE_SKEW, NONCE_RETENTION, REQUEST_MAX_AGE
-from app.models import PurchaseRequest, utcnow
-
-
-@pytest.fixture
-def clock(monkeypatch):
-    """Lets a test move the gateway's and ledger's notion of 'now'."""
-    state = {"now": utcnow()}
-    monkeypatch.setattr(app.gateway, "utcnow", lambda: state["now"])
-    monkeypatch.setattr(app.ledger, "utcnow", lambda: state["now"])
-    return state
+from app.models import PurchaseRequest
 
 
 def _request(gw, mandate, issued_at) -> str:

@@ -222,7 +222,8 @@ def test_sandbox_capture_failure_can_be_retried(gw, mandate):
     r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
     first = gw.complete_approval(r["order_id"])
     assert first["status"] == "error"
-    assert gw.ledger.get_order(r["order_id"])["status"] == "awaiting_approval"  # still payable, budget still held
+    assert gw.ledger.get_order(r["order_id"])["status"] == "capturing"  # PayPal may have captured: held
+    assert gw.budget(mandate)["committed"] == "14.99"
     second = gw.complete_approval(r["order_id"])
     assert second["status"] == "captured" and second["capture_id"] == "PP-CAP-1"
 

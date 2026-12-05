@@ -41,6 +41,8 @@ class Settings:
     data_dir: Path = Path(os.getenv("DATA_DIR", "./var"))
     # How often the background cleanup job runs (app/cleanup_job.py). 0 turns it off.
     cleanup_interval_seconds: float = float(os.getenv("CLEANUP_INTERVAL_SECONDS", "300"))
+    # An order not approved on PayPal within this time expires and its budget is released.
+    approval_timeout_minutes: float = float(os.getenv("APPROVAL_TIMEOUT_MINUTES", "180"))
     catalog_path: Path = Path(os.getenv("CATALOG_PATH", str(Path(__file__).resolve().parent.parent / "data" / "catalog.json")))
 
 

@@ -12,6 +12,7 @@ Every step lands in the hash-chained audit log.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -32,6 +33,21 @@ MAX_FUTURE_SKEW = timedelta(seconds=30)  # agent clocks may run slightly ahead o
 # is dead weight. The extra margin covers small clock adjustments on this server.
 NONCE_RETENTION = REQUEST_MAX_AGE + MAX_FUTURE_SKEW + timedelta(minutes=5)
 
+# Sweeper timings (see cleanup()).
+# Far longer than any PayPal call can take (2 attempts x 30 s timeout + token fetch), so an
+# order still `reserved` after this belongs to a process that died mid-purchase.
+STUCK_AFTER = timedelta(minutes=10)
+# Approvals expire after `approval_timeout`; the sweeper waits this much longer, so a
+# capture that started just before the deadline finishes before the budget is released.
+APPROVAL_GRACE = STUCK_AFTER
+# How long after a payment became unclear (measured from that moment, not from the
+# purchase) before asking PayPal about it, so a capture still being processed has landed.
+OUTCOME_CHECK_DELAY = STUCK_AFTER
+# PayPal order statuses meaning "exists, but no money has been captured".
+_NOT_CAPTURED = ("CREATED", "SAVED", "APPROVED", "PAYER_ACTION_REQUIRED", "VOIDED")
+
+log = logging.getLogger(__name__)
+
 
 def _result(status: str, **kw: Any) -> dict:
     return {"status": status, **kw}
@@ -47,6 +63,7 @@ class MandateGateway:
         agent: Identity,
         merchant_identity: Identity,
         vault_enabled: bool = False,
+        approval_timeout: timedelta = timedelta(hours=3),
     ):
         self.ledger = ledger
         self.paypal = paypal
@@ -55,6 +72,7 @@ class MandateGateway:
         self.agent = agent
         self.merchant = Merchant(catalog, merchant_identity)
         self.vault_enabled = vault_enabled
+        self.approval_timeout = approval_timeout
 
     # ------------------------------------------------------------------ mandates
     def create_mandate(self, description: str, constraints: Constraints, valid_days: int = 30, agent_did: str | None = None) -> dict:
@@ -202,6 +220,7 @@ class MandateGateway:
                 }, mandate_id)
                 return _result("denied", reasons=decision.reasons, rules=decision.rules, amount=str(cart.total),
                                product=cart.items[0].name if cart.items else None)
+            use_vault = self.vault_enabled and decision.outcome == "allow" and bool(row["vault_id"])
             self.ledger.insert_order(
                 conn,
                 payment_mandate_id=pm.id,
@@ -213,13 +232,13 @@ class MandateGateway:
                 cart_jws=cart_jws,
                 request_jws=request_jws,
                 decision=canonical_json(decision.to_dict()),
+                vault_payment=1 if use_vault else 0,  # the sweeper needs to know after a crash
             )
             self.ledger.append_event("purchase.reserved", {
                 "decision": decision.to_dict(), "payment_mandate": pm.model_dump(mode="json"), "cart": cart.model_dump(mode="json"),
             }, mandate_id, pm.id)
 
         # 5. PayPal
-        use_vault = self.vault_enabled and decision.outcome == "allow" and bool(row["vault_id"])
         save_wallet = self.vault_enabled and decision.outcome == "allow" and not row["vault_id"]
         created: OrderResult | None = None
         try:
@@ -253,7 +272,12 @@ class MandateGateway:
             return _result("captured", order_id=res.order_id, capture_id=res.capture_id, amount=str(cart.total), product=product,
                            reasons=decision.reasons, rules=decision.rules, autonomous=True)
 
-        self.ledger.update_order(pm.id, paypal_order_id=res.order_id, status="awaiting_approval", approve_url=res.approve_url)
+        if not self.ledger.transition(pm.id, "reserved", paypal_order_id=res.order_id, status="awaiting_approval", approve_url=res.approve_url):
+            # The sweeper expired this order while PayPal was answering (the process stalled
+            # for minutes). Its budget may already be spent elsewhere, so don't revive it.
+            # Nothing was charged: without a saved wallet, money only moves on our capture.
+            self.ledger.append_event("paypal.order_abandoned", {"order_id": res.order_id, "reason": "order expired before PayPal answered"}, mandate_id, pm.id)
+            return _result("error", reasons=["This purchase expired before PayPal answered. Nothing was charged; please try again."], rules=["order.expired"])
         self.ledger.append_event("paypal.order_created", {"order_id": res.order_id, "status": res.status, "step_up": decision.outcome == "step_up"}, mandate_id, res.order_id)
         status = "step_up_required" if decision.outcome == "step_up" else "awaiting_approval"
         return _result(status, order_id=res.order_id, approve_url=res.approve_url, amount=str(cart.total), product=product,
@@ -266,17 +290,42 @@ class MandateGateway:
             raise KeyError(paypal_order_id)
         if order["status"] == "captured":
             return _result("captured", order_id=paypal_order_id, capture_id=order["capture_id"], amount=order["amount"])
+        pm_id, status = order["payment_mandate_id"], order["status"]
         row = self.ledger.get_mandate(order["mandate_id"])
-        if order["status"] != "awaiting_approval" or (row and row["status"] != "active"):
-            self.ledger.update_order(order["payment_mandate_id"], status="cancelled")
-            self.ledger.append_event("paypal.capture_refused", {"reason": "order no longer payable"}, order["mandate_id"], paypal_order_id)
-            return _result("denied", reasons=["Order is no longer payable (mandate revoked or order cancelled)."], rules=["order.not_payable"])
+        refusal = None
+        # `capturing` = an earlier capture got no reliable answer. Retrying is safe: the
+        # capture's PayPal-Request-Id is the same, so PayPal can't capture twice.
+        if status not in ("awaiting_approval", "capturing"):
+            # Leave the status alone: it may be outcome_unknown, whose budget must stay held.
+            refusal = "order is not waiting for approval"
+        elif row and row["status"] != "active":
+            if status == "awaiting_approval":  # a `capturing` order stays held until checked
+                self.ledger.transition(pm_id, "awaiting_approval", status="cancelled")
+            refusal = "mandate revoked"
+        elif utcnow() - datetime.fromisoformat(order["created_at"]) > self.approval_timeout:
+            if status == "awaiting_approval":
+                self.ledger.transition(pm_id, "awaiting_approval", status="expired")
+            refusal = "approval window passed"
+        # Claim the order before calling PayPal, so neither the sweeper nor cancel() can
+        # release its budget while the capture is in flight.
+        elif not self.ledger.transition(pm_id, status, status="capturing"):
+            refusal = "order changed while starting the capture"
+        if refusal:
+            self.ledger.append_event("paypal.capture_refused", {"reason": refusal}, order["mandate_id"], paypal_order_id)
+            return _result("denied", reasons=[f"Order is no longer payable ({refusal})."], rules=["order.not_payable"])
         try:
-            res = self.paypal.capture(paypal_order_id, order["payment_mandate_id"])
+            res = self.paypal.capture(paypal_order_id, pm_id)
         except PayPalError as exc:
-            self.ledger.append_event("paypal.error", {"error": str(exc), "status": exc.status, "details": exc.details}, order["mandate_id"], paypal_order_id)
+            if status == "awaiting_approval" and not exc.ambiguous:
+                self.ledger.transition(pm_id, "capturing", status="awaiting_approval")  # PayPal certainly didn't capture
+            # Otherwise it stays `capturing` (budget held): retry, or the sweeper asks PayPal.
+            self.ledger.append_event("paypal.error", {"error": str(exc), "status": exc.status, "details": exc.details, "ambiguous": exc.ambiguous}, order["mandate_id"], paypal_order_id)
             return _result("error", reasons=[f"PayPal error: {exc}"], rules=["paypal.error"])
-        self.ledger.update_order(order["payment_mandate_id"], status="captured", capture_id=res.capture_id)
+        if not self.ledger.transition(pm_id, "capturing", status="captured", capture_id=res.capture_id):
+            # The process stalled so long that the sweeper moved the order on. Money did
+            # move, so record the truth anyway and leave a trace for review.
+            self.ledger.update_order(pm_id, status="captured", capture_id=res.capture_id)
+            self.ledger.append_event("paypal.late_capture", {"order_id": paypal_order_id, "amount": order["amount"]}, order["mandate_id"], paypal_order_id)
         if res.vault_id:
             self.ledger.set_vault_id(order["mandate_id"], res.vault_id)
             self.ledger.append_event("paypal.wallet_saved", {"vault_id_hash": sha256_hex(res.vault_id)}, order["mandate_id"], paypal_order_id)
@@ -287,21 +336,88 @@ class MandateGateway:
     def cleanup(self, now: datetime | None = None) -> dict:
         """Periodic housekeeping, run by app.cleanup_job. Safe to call any time, from any process.
 
-        Today: drop nonces old enough that their requests can no longer pass the
-        freshness check, so the replay table stays small instead of growing forever.
-        Not logged to the audit chain: it changes no mandate, order or money.
+        - Drop nonces old enough that their requests can no longer pass the freshness
+          check (not logged: it changes no mandate, order or money).
+        - Release budget held by orders that can no longer turn into a payment: stuck
+          `reserved` orders and approvals that were never given.
+        - Ask PayPal what happened to `outcome_unknown` payments and record the answer.
+
+        It never starts a payment, and every order change is conditional on the status it
+        read, so it cannot overwrite a capture or another sweeper that got there first.
         """
         now = now or utcnow()
-        return {"nonces_pruned": self.ledger.prune_nonces(now - NONCE_RETENTION)}
+        result = {"nonces_pruned": self.ledger.prune_nonces(now - NONCE_RETENTION),
+                  "orders_expired": 0, "outcomes_held": 0, "outcomes_resolved": 0}
+        for order in self.ledger.orders_in_status(("reserved", "awaiting_approval", "capturing", "outcome_unknown")):
+            try:
+                key = self._sweep_order(order, now)
+            except Exception:  # one bad order (or a PayPal hiccup) must not stop the rest
+                log.exception("sweeping order %s failed", order["payment_mandate_id"])
+                continue
+            if key:
+                result[key] += 1
+        return result
+
+    def _sweep_order(self, order: dict, now: datetime) -> str | None:
+        """Move one stale order on, if it is safe to. Returns the result counter to bump."""
+        pm_id, mandate_id, status = order["payment_mandate_id"], order["mandate_id"], order["status"]
+        age = now - datetime.fromisoformat(order["created_at"])  # since the purchase
+        in_status = now - datetime.fromisoformat(order["updated_at"])  # since its last change
+
+        if status == "reserved" and age > STUCK_AFTER:
+            # The process died between reserving budget and hearing back from PayPal.
+            maybe_wallet = order["vault_payment"]
+            if maybe_wallet is None:  # row from before vault_payment existed: guess cautiously
+                row = self.ledger.get_mandate(mandate_id)
+                maybe_wallet = self.vault_enabled and not order["step_up"] and row and row["vault_id"]
+            if maybe_wallet:  # PayPal may have charged the saved wallet before the crash
+                if self.ledger.transition(pm_id, "reserved", status="outcome_unknown"):
+                    self.ledger.append_event("paypal.outcome_unknown", {"reason": "process stopped during a saved-wallet payment", "amount": order["amount"]}, mandate_id, pm_id)
+                    return "outcomes_held"
+            elif self.ledger.transition(pm_id, "reserved", status="expired"):
+                self.ledger.append_event("order.expired", {"reason": "stuck before PayPal answered", "amount": order["amount"]}, mandate_id, pm_id)
+                return "orders_expired"
+
+        elif status == "awaiting_approval" and age > self.approval_timeout + APPROVAL_GRACE:
+            # Never approved. Without our capture call no money moves, so release the budget.
+            if self.ledger.transition(pm_id, "awaiting_approval", status="expired"):
+                self.ledger.append_event("order.expired", {"reason": "not approved in time", "amount": order["amount"]}, mandate_id, order["paypal_order_id"])
+                return "orders_expired"
+
+        elif status in ("outcome_unknown", "capturing") and in_status > OUTCOME_CHECK_DELAY and order["paypal_order_id"]:
+            # Ask PayPal (read only). Without an order id there's nothing safe to ask:
+            # re-sending the payment could charge now. Those wait for webhooks or a human.
+            res = self.paypal.lookup(order["paypal_order_id"])
+            if res is None:
+                return None  # PayPal gave us this id, so a 404 means something odd: keep holding
+            if res.status == "COMPLETED":
+                moved = self.ledger.transition(pm_id, status, status="captured", capture_id=res.capture_id)
+                outcome = "captured"
+            elif res.status in _NOT_CAPTURED:
+                # A stalled capture goes back to waiting (the approval timeout still applies);
+                # an unclear saved-wallet payment that never happened has failed.
+                moved = self.ledger.transition(pm_id, status, status="awaiting_approval" if status == "capturing" else "failed")
+                outcome = "not_captured"
+            else:
+                return None
+            if moved:
+                self.ledger.append_event("paypal.outcome_resolved", {"outcome": outcome, "paypal_status": res.status, "capture_id": res.capture_id, "amount": order["amount"]}, mandate_id, order["paypal_order_id"])
+                return "outcomes_resolved"
+        return None
 
     def cancel(self, paypal_order_id: str) -> dict:
         order = self.ledger.get_order(paypal_order_id)
         if not order:
             raise KeyError(paypal_order_id)
-        if order["status"] in ("awaiting_approval", "reserved"):
-            self.ledger.update_order(order["payment_mandate_id"], status="cancelled")
+        # Conditional, so a capture that lands at the same moment is never overwritten.
+        # Only `awaiting_approval` can be cancelled: `reserved` orders have no PayPal id yet,
+        # and `capturing`/`outcome_unknown` may already have moved money.
+        if self.ledger.transition(order["payment_mandate_id"], "awaiting_approval", status="cancelled"):
             self.ledger.append_event("paypal.cancelled", {"order_id": paypal_order_id}, order["mandate_id"], paypal_order_id)
-        return _result("cancelled", order_id=paypal_order_id)
+            return _result("cancelled", order_id=paypal_order_id)
+        current = self.ledger.get_order(paypal_order_id)
+        return _result(current["status"] if current else order["status"], order_id=paypal_order_id,
+                       reasons=["This order can no longer be cancelled."])
 
     # ------------------------------------------------------------------ evidence
     def evidence(self, paypal_order_id: str) -> dict:

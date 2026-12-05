@@ -24,9 +24,15 @@ def _ts(dt: datetime) -> str:
 
 GENESIS = "0" * 64
 # Order states that count against the budget.
-# Orders whose amount counts against the mandate budget. "outcome_unknown": a saved-wallet
-# payment PayPal may have taken without telling us; held until it is checked with PayPal.
-COMMITTED_STATES = ("reserved", "awaiting_approval", "captured", "outcome_unknown")
+# Order statuses:
+#   reserved -> awaiting_approval -> capturing -> captured   normal flow
+#   reserved -> captured                                      saved-wallet payment
+#   failed, cancelled, expired                                final, budget released
+#   capturing        our capture call is running, or got no reliable answer
+#   outcome_unknown  a saved-wallet payment PayPal may have taken without telling us
+# The last two are held until confirmed with PayPal (MandateGateway.cleanup).
+# Orders whose amount counts against the mandate budget:
+COMMITTED_STATES = ("reserved", "awaiting_approval", "capturing", "captured", "outcome_unknown")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mandates (
@@ -49,6 +55,7 @@ CREATE TABLE IF NOT EXISTS orders (
     cart_jws TEXT NOT NULL,
     request_jws TEXT NOT NULL,
     decision TEXT NOT NULL,
+    vault_payment INTEGER,  -- 1: paid with the saved wallet (no buyer step). NULL: older row, unknown
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -79,6 +86,13 @@ class Ledger:
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         self._conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Bring databases created by older versions up to the current schema."""
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(orders)")}
+        if "vault_payment" not in cols:
+            self._conn.execute("ALTER TABLE orders ADD COLUMN vault_payment INTEGER")
 
     # ---- transactions -------------------------------------------------
     @contextmanager
@@ -216,6 +230,29 @@ class Ledger:
         sets = ",".join(f"{k} = ?" for k in fields)
         with self._lock:
             self._conn.execute(f"UPDATE orders SET {sets} WHERE payment_mandate_id = ?", (*fields.values(), payment_mandate_id))
+
+    def transition(self, payment_mandate_id: str, from_status: str, **fields: Any) -> bool:
+        """Update an order only if it is still in `from_status`. Returns False if it moved on.
+
+        Used wherever two actors may race (sweeper vs. capture, sweeper in two processes),
+        so a stale decision can never overwrite a newer state.
+        """
+        fields["updated_at"] = utcnow().isoformat()
+        sets = ",".join(f"{k} = ?" for k in fields)
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE orders SET {sets} WHERE payment_mandate_id = ? AND status = ?",
+                (*fields.values(), payment_mandate_id, from_status),
+            )
+        return cur.rowcount == 1
+
+    def orders_in_status(self, statuses: tuple[str, ...]) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM orders WHERE status IN ({','.join('?' for _ in statuses)}) ORDER BY created_at",
+                statuses,
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def list_orders(self, mandate_id: str | None = None) -> list[dict]:
         with self._lock:

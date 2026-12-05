@@ -1,8 +1,9 @@
-"""Background thread that runs MandateGateway.cleanup() every few minutes.
+"""Background thread that runs MandateGateway.cleanup() (nonce pruning + order sweeper) every few minutes.
 
 Started by the web server (FastAPI lifespan) and the MCP server, since either may run
-alone. Running it in several processes at once is fine: each pass is one idempotent
-DELETE. An error in one pass is logged and the job keeps going.
+alone. Running it in several processes at once is fine: every order change is
+conditional on the status it read, so two sweepers can't both act on the same order.
+An error in one pass is logged and the job keeps going.
 """
 from __future__ import annotations
 

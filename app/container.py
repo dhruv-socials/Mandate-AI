@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+from datetime import timedelta
 from pathlib import Path
 
 from .catalog import LocalCatalog
@@ -45,4 +46,5 @@ def _build() -> MandateGateway:
         agent=Identity.load_or_create("agent", key_dir),
         merchant_identity=Identity.load_or_create("merchant", key_dir),
         vault_enabled=settings.vault_enabled,
+        approval_timeout=timedelta(minutes=settings.approval_timeout_minutes),
     )
