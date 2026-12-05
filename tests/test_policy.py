@@ -2,6 +2,7 @@
 from datetime import timedelta
 from decimal import Decimal
 
+import pytest
 from hypothesis import given, settings, strategies as st
 
 from app.models import CartItem, CartMandate, Constraints, IntentMandate, utcnow
@@ -23,49 +24,31 @@ def cart(price: str, qty: int = 1, category: str = "groceries", intent_id: str =
                        created_at=NOW, expires_at=NOW + timedelta(minutes=10))
 
 
-def test_allow_within_limits():
-    assert evaluate(intent(), cart("10.00"), Decimal("0"), NOW).outcome == "allow"
+# What the agent tries -> outcome, and a rule that must fire. Limits: $60 per purchase,
+# $120 total, step-up above $40, groceries only, max 5 per item, valid until tomorrow.
+CASES = {
+    "within limits": (dict(), "allow", "all_passed"),
+    "above step-up threshold": (dict(price="45.00"), "step_up", "budget.step_up"),
+    "blocked category, even with no allow-list": (dict(category="gift_cards", allowed=[]), "deny", "item.blocked_category"),
+    "category not allowed": (dict(category="electronics"), "deny", "item.category_not_allowed"),
+    "over per-purchase cap": (dict(price="61.00"), "deny", "budget.per_txn"),
+    "over total budget": (dict(price="30.00", committed="100"), "deny", "budget.total"),
+    "too many of one item": (dict(price="1.00", qty=20), "deny", "item.quantity"),
+    "mandate expired": (dict(later=timedelta(days=2)), "deny", "mandate.expired"),
+    "cart built for another mandate": (dict(intent_id="im_other"), "deny", "cart.intent_mismatch"),
+    "cart total doesn't add up": (dict(total="1.00"), "deny", "cart.total_mismatch"),
+}
 
 
-def test_step_up_above_threshold():
-    d = evaluate(intent(), cart("45.00"), Decimal("0"), NOW)
-    assert d.outcome == "step_up"
-
-
-def test_blocked_category_denied_even_if_allowed_list_empty():
-    d = evaluate(intent(allowed_categories=[]), cart("5.00", category="gift_cards"), Decimal("0"), NOW)
-    assert d.outcome == "deny" and "item.blocked_category" in d.rules
-
-
-def test_category_not_allowed():
-    d = evaluate(intent(), cart("5.00", category="electronics"), Decimal("0"), NOW)
-    assert "item.category_not_allowed" in d.rules
-
-
-def test_per_txn_cap():
-    assert "budget.per_txn" in evaluate(intent(), cart("61.00"), Decimal("0"), NOW).rules
-
-
-def test_total_budget():
-    assert "budget.total" in evaluate(intent(), cart("30.00"), Decimal("100"), NOW).rules
-
-
-def test_quantity_limit():
-    assert "item.quantity" in evaluate(intent(), cart("1.00", qty=20), Decimal("0"), NOW).rules
-
-
-def test_expired_mandate():
-    assert "mandate.expired" in evaluate(intent(), cart("1.00"), Decimal("0"), NOW + timedelta(days=2)).rules
-
-
-def test_cart_for_other_mandate():
-    assert "cart.intent_mismatch" in evaluate(intent(), cart("1.00", intent_id="im_other"), Decimal("0"), NOW).rules
-
-
-def test_total_mismatch_detected():
-    c = cart("10.00")
-    c.total = Decimal("1.00")
-    assert "cart.total_mismatch" in evaluate(intent(), c, Decimal("0"), NOW).rules
+@pytest.mark.parametrize("case", CASES)
+def test_policy_rules(case):
+    kw, outcome, rule = CASES[case]
+    i = intent(**({"allowed_categories": kw["allowed"]} if "allowed" in kw else {}))
+    c = cart(kw.get("price", "10.00"), kw.get("qty", 1), kw.get("category", "groceries"), kw.get("intent_id", "im_1"))
+    if "total" in kw:
+        c.total = Decimal(kw["total"])
+    d = evaluate(i, c, Decimal(kw.get("committed", "0")), NOW + kw.get("later", timedelta(0)))
+    assert d.outcome == outcome and rule in d.rules
 
 
 @settings(max_examples=300, deadline=None)

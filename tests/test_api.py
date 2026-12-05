@@ -1,19 +1,7 @@
 """HTTP-level checks for the endpoints the web app depends on."""
 import importlib
 
-import pytest
 from fastapi.testclient import TestClient
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("PAYPAL_MODE", "mock")
-    import app.config, app.container, app.main
-    importlib.reload(app.config)
-    importlib.reload(app.container)
-    importlib.reload(app.main)
-    return TestClient(app.main.app)
 
 
 def _mandate(client) -> str:
