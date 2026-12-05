@@ -87,3 +87,8 @@ def test_attacks_never_touch_real_data(client):
     assert one["blocked"]
     assert (real.ledger.list_mandates(), real.ledger.list_orders(), real.ledger.verify_chain()) == before
     assert [x["id"] for x in client.get("/api/state").json()["mandates"]] == [m]
+
+
+def test_server_starts_and_stops_the_cleanup_job(client):
+    with client:  # runs the app's startup and shutdown
+        assert client.get("/api/state").status_code == 200

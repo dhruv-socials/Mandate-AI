@@ -39,6 +39,8 @@ class Settings:
     hardened_prompt: bool = _bool("HARDENED_PROMPT", True)
 
     data_dir: Path = Path(os.getenv("DATA_DIR", "./var"))
+    # How often the background cleanup job runs (app/cleanup_job.py). 0 turns it off.
+    cleanup_interval_seconds: float = float(os.getenv("CLEANUP_INTERVAL_SECONDS", "300"))
     catalog_path: Path = Path(os.getenv("CATALOG_PATH", str(Path(__file__).resolve().parent.parent / "data" / "catalog.json")))
 
 

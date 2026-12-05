@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import html as htmllib
 import json
+import os
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from . import attacks
 from .agent import ShoppingAgent
+from .cleanup_job import CleanupJob
 from .demo_agent import SCRIPTS, ScriptedClient
 from .config import settings
 from .container import get_gateway
@@ -22,7 +25,18 @@ from .paypal import MockPayPal
 
 STATIC = Path(__file__).parent / "static"
 
-app = FastAPI(title="Mandate for PayPal", version="0.1.0",
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Serverless (Vercel) has no long-lived process to run a background thread in.
+    job = CleanupJob(get_gateway, 0 if os.getenv("VERCEL") else settings.cleanup_interval_seconds)
+    job.start()
+    try:
+        yield
+    finally:
+        job.stop()
+
+
+app = FastAPI(title="Mandate for PayPal", version="0.1.0", lifespan=lifespan,
               description="A signed spending mandate that keeps AI shopping agents inside the limits a user set, enforced before any PayPal call.")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

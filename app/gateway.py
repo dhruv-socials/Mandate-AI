@@ -26,6 +26,11 @@ from .paypal import OrderResult, PayPalClient, PayPalError
 from .policy import Decision, evaluate
 
 REQUEST_MAX_AGE = timedelta(minutes=5)
+MAX_FUTURE_SKEW = timedelta(seconds=30)  # agent clocks may run slightly ahead of ours
+# A nonce seen at time T came with issued_at <= T + MAX_FUTURE_SKEW, so any replay after
+# T + MAX_FUTURE_SKEW + REQUEST_MAX_AGE is already rejected as stale. Past that the nonce
+# is dead weight. The extra margin covers small clock adjustments on this server.
+NONCE_RETENTION = REQUEST_MAX_AGE + MAX_FUTURE_SKEW + timedelta(minutes=5)
 
 
 def _result(status: str, **kw: Any) -> dict:
@@ -133,7 +138,7 @@ class MandateGateway:
             return _result("denied", reasons=[reason], rules=[rule])
 
         now = utcnow()
-        if not (now - REQUEST_MAX_AGE <= req.issued_at <= now + timedelta(seconds=30)):
+        if not (now - REQUEST_MAX_AGE <= req.issued_at <= now + MAX_FUTURE_SKEW):
             return reject("request.stale", "Purchase request is too old or from the future.")
 
         # 2. User-signed intent
@@ -277,6 +282,17 @@ class MandateGateway:
             self.ledger.append_event("paypal.wallet_saved", {"vault_id_hash": sha256_hex(res.vault_id)}, order["mandate_id"], paypal_order_id)
         self.ledger.append_event("paypal.captured", {"order_id": paypal_order_id, "capture_id": res.capture_id, "amount": order["amount"], "autonomous": False}, order["mandate_id"], paypal_order_id)
         return _result("captured", order_id=paypal_order_id, capture_id=res.capture_id, amount=order["amount"])
+
+    # ------------------------------------------------------------------ housekeeping
+    def cleanup(self, now: datetime | None = None) -> dict:
+        """Periodic housekeeping, run by app.cleanup_job. Safe to call any time, from any process.
+
+        Today: drop nonces old enough that their requests can no longer pass the
+        freshness check, so the replay table stays small instead of growing forever.
+        Not logged to the audit chain: it changes no mandate, order or money.
+        """
+        now = now or utcnow()
+        return {"nonces_pruned": self.ledger.prune_nonces(now - NONCE_RETENTION)}
 
     def cancel(self, paypal_order_id: str) -> dict:
         order = self.ledger.get_order(paypal_order_id)

@@ -14,6 +14,8 @@ import sys
 from mcp.server.mcpserver import MCPServer
 
 from .agent import ToolBox
+from .cleanup_job import CleanupJob
+from .config import settings
 from .container import get_gateway
 
 server = MCPServer(
@@ -53,4 +55,5 @@ def purchase(product_id: str, quantity: int = 1) -> dict:
 
 
 if __name__ == "__main__":
+    CleanupJob(get_gateway, settings.cleanup_interval_seconds).start()  # daemon thread, ends with the process
     server.run("streamable-http" if "--http" in sys.argv else "stdio")

@@ -9,12 +9,18 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterator
 
 from .crypto import canonical_json, sha256_hex
 from .models import utcnow
+
+
+def _ts(dt: datetime) -> str:
+    """Fixed-width UTC timestamp, so stored values sort and compare correctly as text."""
+    return dt.isoformat(timespec="microseconds")
 
 GENESIS = "0" * 64
 # Order states that count against the budget.
@@ -50,6 +56,7 @@ CREATE TABLE IF NOT EXISTS nonces (
     nonce TEXT PRIMARY KEY,
     seen_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_nonces_seen_at ON nonces(seen_at);
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
@@ -169,10 +176,23 @@ class Ledger:
     def use_nonce(self, nonce: str, conn: sqlite3.Connection) -> bool:
         """Returns False if the nonce was already used (replayed request)."""
         try:
-            conn.execute("INSERT INTO nonces (nonce, seen_at) VALUES (?,?)", (nonce, utcnow().isoformat()))
+            conn.execute("INSERT INTO nonces (nonce, seen_at) VALUES (?,?)", (nonce, _ts(utcnow())))
             return True
         except sqlite3.IntegrityError:
             return False
+
+    def prune_nonces(self, seen_before: datetime) -> int:
+        """Delete nonces first seen before `seen_before`. Returns how many were deleted.
+
+        Only safe once a replay of those requests would be rejected as stale anyway;
+        the gateway decides that cut-off (see MandateGateway.cleanup).
+        """
+        with self._lock:
+            return self._conn.execute("DELETE FROM nonces WHERE seen_at < ?", (_ts(seen_before),)).rowcount
+
+    def count_nonces(self) -> int:
+        with self._lock:
+            return self._conn.execute("SELECT COUNT(*) FROM nonces").fetchone()[0]
 
     def get_order_by_payment_mandate(self, pm_id: str, conn: sqlite3.Connection | None = None) -> dict | None:
         conn = conn or self._conn
