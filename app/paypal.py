@@ -30,10 +30,25 @@ from .models import CartMandate
 
 
 class PayPalError(Exception):
-    def __init__(self, message: str, status: int | None = None, details: Any = None):
+    """A PayPal call failed.
+
+    ambiguous=True means PayPal may have acted anyway (the request was sent but no
+    reliable answer came back), so the caller must not assume nothing happened.
+    ambiguous=False means PayPal certainly did not act (never reached, or refused).
+    """
+
+    def __init__(self, message: str, status: int | None = None, details: Any = None, *, ambiguous: bool = False):
         super().__init__(message)
         self.status = status
         self.details = details
+        self.ambiguous = ambiguous
+
+
+# Errors raised before the request left this machine: PayPal cannot have acted.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError,
+             httpx.UnsupportedProtocol, httpx.InvalidURL)
+# What r.json() can raise on a malformed body (RecursionError: absurdly nested JSON).
+_BAD_JSON = (ValueError, RecursionError)
 
 
 @dataclass
@@ -107,55 +122,109 @@ def _parse_order(data: dict) -> OrderResult:
         for cap in (pu.get("payments") or {}).get("captures", []) or []:
             capture_id = cap.get("id")
     vault_id = (((data.get("payment_source") or {}).get("paypal") or {}).get("attributes") or {}).get("vault", {}).get("id")
+    if not isinstance(data.get("id"), str) or not data["id"]:
+        raise ValueError("order has no id")
     return OrderResult(order_id=data["id"], status=data.get("status", "UNKNOWN"), approve_url=approve, capture_id=capture_id, vault_id=vault_id, raw=data)
 
 
 class SandboxPayPal:
     mode = "sandbox"
 
-    def __init__(self, client_id: str, client_secret: str, base_url: str):
+    def __init__(self, client_id: str, client_secret: str, base_url: str, *, transport: httpx.BaseTransport | None = None):
         if not client_id or not client_secret:
             raise PayPalError("PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are required in sandbox mode")
         self._auth = (client_id, client_secret)
-        self._http = httpx.Client(base_url=base_url, timeout=30)
+        self._http = httpx.Client(base_url=base_url, timeout=30, transport=transport)  # transport: tests only
         self._token: str | None = None
         self._token_exp = 0.0
         self._lock = threading.Lock()
+        self.retry_delay = 0.5  # seconds before the single retry of an ambiguous call
 
     def _access_token(self) -> str:
+        """Fetch or reuse an OAuth token. Failures here never reach the orders API, so are never ambiguous."""
         with self._lock:
             if self._token and time.time() < self._token_exp - 60:
                 return self._token
-            r = self._http.post("/v1/oauth2/token", data={"grant_type": "client_credentials"}, auth=self._auth)
+            try:
+                r = self._http.post("/v1/oauth2/token", data={"grant_type": "client_credentials"}, auth=self._auth)
+            except httpx.HTTPError as exc:
+                raise PayPalError(f"Could not get a PayPal access token: {exc}") from exc
             if r.status_code != 200:
                 raise PayPalError("PayPal auth failed", r.status_code, r.text)
-            body = r.json()
-            self._token = body["access_token"]
-            self._token_exp = time.time() + int(body.get("expires_in", 300))
+            try:
+                body = r.json()
+                self._token = body["access_token"]
+                self._token_exp = time.time() + int(body.get("expires_in", 300))
+            except Exception as exc:  # bad JSON, missing field, absurd expires_in, ...
+                raise PayPalError("PayPal returned an unreadable token response", r.status_code, r.text[:500]) from exc
             return self._token
 
     def _request(self, method: str, path: str, request_id: str, json: dict | None = None) -> dict:
-        headers = {
-            "Authorization": f"Bearer {self._access_token()}",
-            "Content-Type": "application/json",
-            "PayPal-Request-Id": request_id[:108],
-            "Prefer": "return=representation",
-        }
-        r = self._http.request(method, path, headers=headers, json=json if json is not None else {})
-        if r.status_code >= 400:
+        """Call PayPal, retrying once if the outcome is unknown.
+
+        The retry reuses the same PayPal-Request-Id, so PayPal returns the original result
+        instead of acting twice. Once any attempt was ambiguous, a final failure stays
+        ambiguous: the first attempt may still have gone through.
+        """
+        last: PayPalError | None = None
+        for attempt in range(2):
+            if attempt:
+                time.sleep(self.retry_delay)
             try:
-                details = r.json()
-            except ValueError:
-                details = r.text
-            raise PayPalError(f"PayPal {method} {path} failed", r.status_code, details)
-        return r.json()
+                headers = {
+                    "Authorization": f"Bearer {self._access_token()}",
+                    "Content-Type": "application/json",
+                    "PayPal-Request-Id": request_id[:108],
+                    "Prefer": "return=representation",
+                }
+                r = self._http.request(method, path, headers=headers, json=json if json is not None else {})
+            except PayPalError as exc:  # token failure
+                exc.ambiguous = last is not None
+                raise
+            except _NOT_SENT as exc:
+                if last is not None:
+                    raise last from exc
+                raise PayPalError(f"Could not reach PayPal for {method} {path}: {exc}") from exc
+            except httpx.HTTPError as exc:  # sent, but no reliable answer (e.g. read timeout)
+                last = PayPalError(f"No reliable answer from PayPal for {method} {path}: {exc}", ambiguous=True)
+                continue
+
+            if r.status_code >= 500:
+                last = PayPalError(f"PayPal {method} {path} failed", r.status_code, _details(r), ambiguous=True)
+                continue
+            if r.status_code == 401:
+                with self._lock:
+                    self._token = None  # revoked or expired early: fetch a fresh one next call
+            if r.status_code >= 400:
+                raise PayPalError(f"PayPal {method} {path} failed", r.status_code, _details(r), ambiguous=last is not None)
+            try:
+                return r.json()
+            except _BAD_JSON:
+                last = PayPalError(f"PayPal {method} {path} returned an unreadable response", r.status_code, r.text[:500], ambiguous=True)
+        assert last is not None
+        raise last
 
     def create_order(self, cart, request_id, custom_id, *, vault_id=None, save_wallet=False) -> OrderResult:
         body = build_order_body(cart, custom_id, vault_id=vault_id, save_wallet=save_wallet)
-        return _parse_order(self._request("POST", "/v2/checkout/orders", request_id, body))
+        return _parse_or_raise(self._request("POST", "/v2/checkout/orders", request_id, body))
 
     def capture(self, order_id, request_id) -> OrderResult:
-        return _parse_order(self._request("POST", f"/v2/checkout/orders/{order_id}/capture", f"cap-{request_id}"))
+        return _parse_or_raise(self._request("POST", f"/v2/checkout/orders/{order_id}/capture", f"cap-{request_id}"))
+
+
+def _details(r: httpx.Response) -> Any:
+    try:
+        return r.json()
+    except _BAD_JSON:
+        return r.text[:500]
+
+
+def _parse_or_raise(data: Any) -> OrderResult:
+    """A success response we can't understand is ambiguous: PayPal did act, we just can't tell how."""
+    try:
+        return _parse_order(data)
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise PayPalError("PayPal returned an order we could not read", None, str(data)[:500], ambiguous=True) from exc
 
 
 class MockPayPal:

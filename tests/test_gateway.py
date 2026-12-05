@@ -146,3 +146,143 @@ def test_full_attack_suite_moves_no_money():
     assert failed == [], failed
     assert report["money_outside_mandate"] == "0.00"
     assert report["audit_chain"]["valid"]
+
+
+# ----------------------------------------------------------------------------- PayPal sandbox failures
+import httpx  # noqa: E402
+
+from app.paypal import SandboxPayPal  # noqa: E402
+
+ORDER_CREATED = {"id": "PP-ORDER-1", "status": "PAYER_ACTION_REQUIRED",
+                 "links": [{"rel": "payer-action", "href": "https://paypal.test/approve/PP-ORDER-1"}]}
+ORDER_CAPTURED = {"id": "PP-ORDER-1", "status": "COMPLETED",
+                  "purchase_units": [{"payments": {"captures": [{"id": "PP-CAP-1"}]}}]}
+
+
+def sandbox(handler) -> SandboxPayPal:
+    """A real SandboxPayPal whose HTTP traffic goes to `handler` instead of the network."""
+    def route(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/oauth2/token":
+            return httpx.Response(200, json={"access_token": "token", "expires_in": 3600})
+        return handler(request)
+
+    pp = SandboxPayPal("client-id", "secret", "https://paypal.test", transport=httpx.MockTransport(route))
+    pp.retry_delay = 0
+    return pp
+
+
+def test_sandbox_unreachable_releases_budget(gw, mandate):
+    def handler(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    gw.paypal = sandbox(handler)
+    r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    assert r["status"] == "error" and r["rules"] == ["paypal.error"]
+    assert gw.budget(mandate)["committed"] == "0.00"
+
+
+def test_sandbox_timeout_is_retried_with_same_request_id(gw, mandate):
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(request.headers["PayPal-Request-Id"])
+        if len(seen) == 1:
+            raise httpx.ReadTimeout("no answer", request=request)
+        return httpx.Response(201, json=ORDER_CREATED)
+
+    gw.paypal = sandbox(handler)
+    r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    assert r["status"] == "awaiting_approval" and r["order_id"] == "PP-ORDER-1"
+    assert len(seen) == 2 and seen[0] == seen[1]  # same idempotency key, so PayPal can't act twice
+
+
+def test_sandbox_persistent_timeout_on_normal_order_releases_budget(gw, mandate):
+    """Without a saved wallet, money only moves when the gateway captures, so releasing is safe."""
+    def handler(request):
+        raise httpx.ReadTimeout("no answer", request=request)
+
+    gw.paypal = sandbox(handler)
+    r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    assert r["status"] == "error"
+    assert gw.budget(mandate)["committed"] == "0.00"
+
+
+def test_sandbox_capture_failure_can_be_retried(gw, mandate):
+    state = {"capture_calls": 0}
+
+    def handler(request):
+        if request.url.path.endswith("/capture"):
+            state["capture_calls"] += 1
+            if state["capture_calls"] <= 2:  # first attempt and its automatic retry both time out
+                raise httpx.ReadTimeout("no answer", request=request)
+            return httpx.Response(201, json=ORDER_CAPTURED)
+        return httpx.Response(201, json=ORDER_CREATED)
+
+    gw.paypal = sandbox(handler)
+    r = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    first = gw.complete_approval(r["order_id"])
+    assert first["status"] == "error"
+    assert gw.ledger.get_order(r["order_id"])["status"] == "awaiting_approval"  # still payable, budget still held
+    second = gw.complete_approval(r["order_id"])
+    assert second["status"] == "captured" and second["capture_id"] == "PP-CAP-1"
+
+
+def _create(pp: SandboxPayPal):
+    from app.models import CartItem, CartMandate, utcnow
+    now = utcnow()
+    item = CartItem(product_id="p", name="Rice", category="groceries", merchant_id="m", unit_price=Decimal("9.99"), quantity=1)
+    cart = CartMandate(id="cart_1", intent_id="im_1", merchant="did:key:z", items=[item], currency="USD",
+                       total=Decimal("9.99"), created_at=now, expires_at=now)
+    return pp.create_order(cart, "req-1", "req-1")
+
+
+def _timeout(request):
+    raise httpx.ReadTimeout("no answer", request=request)
+
+
+def _refused(request):
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+# Each case: responses for attempt 1 and 2 -> (is PayPal's outcome unknown?, attempts made)
+AMBIGUITY_CASES = {
+    "connect error: never sent": ([_refused], False, 1),
+    "4xx: PayPal refused": ([lambda r: httpx.Response(422, json={"name": "UNPROCESSABLE_ENTITY"})], False, 1),
+    "timeout twice": ([_timeout, _timeout], True, 2),
+    "5xx twice": ([lambda r: httpx.Response(503, text="busy")] * 2, True, 2),
+    "timeout then 4xx": ([_timeout, lambda r: httpx.Response(422, json={})], True, 2),
+    "timeout then unreachable": ([_timeout, _refused], True, 2),
+    "garbage body twice": ([lambda r: httpx.Response(201, text="<html>")] * 2, True, 2),
+    "order without id": ([lambda r: httpx.Response(201, json={"id": None, "status": "COMPLETED"})], True, 1),
+    "absurdly nested JSON": ([lambda r: httpx.Response(201, text="[" * 100_000 + "]" * 100_000)] * 2, True, 2),
+}
+
+
+import pytest  # noqa: E402
+
+from app.paypal import PayPalError  # noqa: E402
+
+
+@pytest.mark.parametrize("case", AMBIGUITY_CASES)
+def test_sandbox_failure_says_whether_paypal_may_have_acted(case):
+    responses, ambiguous, attempts = AMBIGUITY_CASES[case]
+    calls: list = []
+
+    def handler(request):
+        calls.append(request)
+        return responses[len(calls) - 1](request)
+
+    with pytest.raises(PayPalError) as err:
+        _create(sandbox(handler))
+    assert err.value.ambiguous is ambiguous
+    assert len(calls) == attempts
+
+
+def test_sandbox_bad_token_response_is_a_clean_error():
+    def route(request):
+        return httpx.Response(200, text='{"access_token": "t", "expires_in": Infinity}')
+
+    pp = SandboxPayPal("client-id", "secret", "https://paypal.test", transport=httpx.MockTransport(route))
+    with pytest.raises(PayPalError) as err:
+        _create(pp)
+    assert not err.value.ambiguous  # the orders API was never called
