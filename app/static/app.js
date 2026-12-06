@@ -1065,7 +1065,11 @@ function bind() {
   });
 
   const ta = $("#task");
-  const grow = () => { ta.style.height = "auto"; ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`; };
+  const grow = () => {
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
+    $("#prompt-box").classList.toggle("has-text", ta.value.trim() !== "");
+  };
   ta.addEventListener("input", grow);
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } });
   $("#composer").addEventListener("submit", (e) => {

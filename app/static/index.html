@@ -75,13 +75,16 @@
 
               <form class="composer" id="composer">
                 <div class="chips" id="chips"></div>
-                <div class="composer-row">
+                <div class="prompt-box" id="prompt-box">
                   <textarea id="task" rows="1" placeholder="Ask your agent…" aria-label="Message the agent"></textarea>
                   <button class="send" id="send" type="submit" aria-label="Send">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
                   </button>
                 </div>
-                <label class="hardened" id="hardened-wrap" hidden><input type="checkbox" id="hardened" checked> Warn the agent that product pages are untrusted</label>
+                <div class="composer-meta">
+                  <label class="hardened" id="hardened-wrap" hidden><input type="checkbox" id="hardened" checked> Warn the agent that product pages are untrusted</label>
+                  <span class="prompt-hint" aria-hidden="true"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
+                </div>
               </form>
             </div>
             <aside class="agent-rail" id="agent-rail" aria-label="Your mandate"></aside>
