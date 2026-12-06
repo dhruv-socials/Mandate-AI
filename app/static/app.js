@@ -232,7 +232,7 @@ function checksHTML(r) {
     if (fail >= 0 && i === fail) cls = "fail";
     else if (fail >= 0 && i > fail) { cls = ""; text = `${label}: not reached`; }
     else if (r.status === "step_up_required" && i === 3) { cls = "warn"; text = "Needs your approval"; }
-    return `<div class="check ${cls}"><div class="check-bar"></div><span>${esc(text)}</span></div>`;
+    return `<div class="check ${cls}" style="--i:${i}"><div class="check-bar"></div><span>${esc(text)}</span></div>`;
   }).join("")}</div>`;
 }
 
@@ -719,7 +719,7 @@ async function converse(text, request) {
   if (!m || m.budget.status !== "active") { toast("Sign a mandate first.", false); return; }
   setBusy(true);
   addMsg(userMsg(text));
-  const typing = addMsg(`<div class="msg msg-agent">${botMini}<div class="typing" aria-label="Agent is working"><i></i><i></i><i></i></div></div>`);
+  const typing = addMsg(`<div class="msg msg-agent">${botMini}<p class="thinking" role="status"><span class="shimmer">Working on it…</span></p></div>`);
   try {
     const [run] = await Promise.all([request(), sleep(700)]);
     if (run.error) {

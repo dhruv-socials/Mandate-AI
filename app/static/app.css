@@ -308,10 +308,17 @@ main { padding: 8px 32px 48px; outline: none; }
 .tool-line { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); }
 .tool-line svg { width: 16px; height: 16px; flex: none; }
 .tool-line b { color: var(--ink); font-weight: 600; }
-.typing { display: inline-flex; gap: 4px; padding: 14px 16px; background: #F1F0F7; border-radius: 16px; border-bottom-left-radius: 6px; }
-.typing i { width: 7px; height: 7px; border-radius: 50%; background: #A6A3C2; animation: blink 1.2s infinite ease-in-out; }
-.typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
-@keyframes blink { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+/* while the agent works: a line of text with light running through it */
+.thinking { padding: 10px 14px; background: #F1F0F7; border-radius: 16px; border-bottom-left-radius: 6px; font-weight: 600; }
+.shimmer { color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .shimmer {
+    color: transparent; -webkit-background-clip: text; background-clip: text;
+    background-image: linear-gradient(90deg, var(--muted) 0 38%, var(--brand) 50%, var(--muted) 62% 100%);
+    background-size: 250% 100%; animation: shine 1.6s linear infinite;
+  }
+  @keyframes shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+}
 
 .carousel { display: flex; gap: 10px; overflow-x: auto; padding: 8px 2px 6px; scroll-snap-type: x mandatory; }
 .pcard { flex: 0 0 150px; scroll-snap-align: start; border: 1px solid var(--line); border-radius: 12px; padding: 8px; background: #fff; }
@@ -349,10 +356,11 @@ main { padding: 8px 32px 48px; outline: none; }
 .verdict-reasons li { list-style: disc; margin-top: 3px; }
 .checks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
 .check { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--muted); min-width: 0; }
-.check-bar { height: 4px; border-radius: 99px; background: #E6E6EE; }
-.check.pass .check-bar { background: var(--ok); }
-.check.fail .check-bar { background: var(--stop); }
-.check.warn .check-bar { background: #E2A23B; }
+.check-bar { position: relative; height: 4px; border-radius: 99px; background: #E6E6EE; overflow: hidden; }
+.check-bar::after { content: ""; position: absolute; inset: 0; border-radius: inherit; transform-origin: left; }
+.check.pass .check-bar::after { background: var(--ok); }
+.check.fail .check-bar::after { background: var(--stop); }
+.check.warn .check-bar::after { background: #E2A23B; }
 .check.fail span { color: var(--stop); font-weight: 600; }
 .check span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (prefers-reduced-motion: no-preference) {
@@ -360,6 +368,11 @@ main { padding: 8px 32px 48px; outline: none; }
   .verdict.is-denied .verdict-headline svg { animation: thud .45s cubic-bezier(.2, 1.6, .4, 1) both; }
   @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   @keyframes thud { from { transform: scale(1.8); opacity: 0; } to { transform: none; opacity: 1; } }
+  /* the four checks fill in the order the gateway runs them; a failed one gives a shake */
+  :is(.reveal, .drawer) .check-bar::after { animation: fill .4s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i, 0) * 160ms + 120ms); }
+  :is(.reveal, .drawer) .check.fail { animation: shake .4s ease both; animation-delay: calc(var(--i, 0) * 160ms + 480ms); }
+  @keyframes fill { from { transform: scaleX(0); } }
+  @keyframes shake { 25% { transform: translateX(-3px); } 50% { transform: translateX(3px); } 75% { transform: translateX(-2px); } }
 }
 
 .welcome { margin: auto; text-align: center; max-width: 440px; padding: 24px 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
