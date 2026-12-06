@@ -377,6 +377,7 @@ main { padding: 8px 32px 48px; outline: none; }
 .rail-card h3 { font-size: 14px; color: var(--muted); font-weight: 600; }
 .rail-amount { font-size: 30px; font-weight: 800; letter-spacing: -0.03em; margin-top: 4px; }
 .rail-amount span { font-size: 14px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
+.rail-amount .rail-figure { font: inherit; color: inherit; letter-spacing: inherit; }
 .rail-meter { display: flex; height: 6px; border-radius: 99px; background: #ECECF2; overflow: hidden; margin-top: 10px; }
 .rail-meter .m-paid { background: var(--ok); }
 .rail-meter .m-pending { background: #E2A23B; }

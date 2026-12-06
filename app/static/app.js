@@ -87,6 +87,51 @@ function stars(r) {
   return `<span class="stars" aria-label="Rated ${r} out of 5">${"★".repeat(full)}${"☆".repeat(5 - full)}<span>${r.toFixed(1)}</span></span>`;
 }
 
+// ------------------------------------------------------------------ motion: figures count up, meters grow
+// Figures are rendered with their final value; this only animates the way there. Each one
+// starts from the value last on screen under the same key (even mid-animation), so a
+// refresh continues from there instead of restarting at zero.
+const shownFigure = new Map();
+const shownWidth = new Map();
+const FORMAT = { money: (v) => money(v), int: (v) => String(Math.round(v)) };
+const easeOut = (t) => 1 - (1 - t) ** 3;
+
+function countUp(el, key, from, to, fmt) {
+  const start = performance.now();
+  const tick = (now) => {
+    if (!el.isConnected) return; // re-rendered: the new element carries on from shownFigure
+    const t = Math.min(1, Math.max(0, (now - start) / 700));
+    const v = from + (to - from) * easeOut(t);
+    shownFigure.set(key, v);
+    el.textContent = fmt(v);
+    if (t < 1) requestAnimationFrame(tick);
+  };
+  el.textContent = fmt(from);
+  requestAnimationFrame(tick);
+}
+
+function animateFigures(root) {
+  $$("[data-count]", root).forEach((el) => {
+    const key = el.dataset.count, to = Number(el.dataset.to);
+    const from = shownFigure.has(key) ? shownFigure.get(key) : 0;
+    if (REDUCED || from === to) return shownFigure.set(key, to);
+    shownFigure.set(key, from);
+    countUp(el, key, from, to, FORMAT[el.dataset.fmt] || FORMAT.money);
+  });
+  $$("[data-w]", root).forEach((el) => {
+    const key = el.dataset.w, to = el.style.width;
+    const from = shownWidth.has(key) ? shownWidth.get(key) : "0%";
+    if (REDUCED || from === to) return shownWidth.set(key, to);
+    shownWidth.set(key, from); // until the bar actually gets there
+    el.addEventListener("transitionend", () => shownWidth.set(key, to), { once: true });
+    el.style.transition = "none";
+    el.style.width = from;
+    el.getBoundingClientRect(); // commit the start width so the CSS transition runs
+    el.style.transition = "";
+    el.style.width = to;
+  });
+}
+
 // ------------------------------------------------------------------ api, toast
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -291,14 +336,14 @@ function mcardHTML(m, { actions = true } = {}) {
       <div><p class="mcard-label">Spending mandate</p><p class="mcard-desc">${esc(m.description)}</p></div>
       <span class="mcard-status ${active ? "" : "is-revoked"}">${active ? "Active" : "Revoked"}</span>
     </div>
-    <div class="mcard-amount"><strong>${money(b.remaining)}</strong><span>left of ${money(total)}</span></div>
+    <div class="mcard-amount"><strong data-count="card-left:${esc(m.id)}" data-to="${Number(b.remaining)}">${money(b.remaining)}</strong><span>left of ${money(total)}</span></div>
     <div class="meter" role="img" aria-label="${money(b.committed)} of ${money(total)} used">
-      <span class="m-paid" style="width:${Math.min(100, (paid / total) * 100)}%"></span>
-      <span class="m-pending" style="width:${Math.min(100, (pending / total) * 100)}%"></span>
+      <span class="m-paid" data-w="card-paid:${esc(m.id)}" style="width:${Math.min(100, (paid / total) * 100)}%"></span>
+      <span class="m-pending" data-w="card-pending:${esc(m.id)}" style="width:${Math.min(100, (pending / total) * 100)}%"></span>
     </div>
     <div class="meter-legend">
-      <span><i style="background:#6EE7B7"></i>Paid <b>${money(paid)}</b></span>
-      <span><i style="background:#F5C062"></i>Waiting for approval <b>${money(pending)}</b></span>
+      <span><i style="background:#6EE7B7"></i>Paid <b data-count="card-paid:${esc(m.id)}" data-to="${paid}">${money(paid)}</b></span>
+      <span><i style="background:#F5C062"></i>Waiting for approval <b data-count="card-pending:${esc(m.id)}" data-to="${pending}">${money(pending)}</b></span>
     </div>
     <dl class="mcard-limits">
       <div><dt>Per purchase</dt><dd>${money(c.per_txn_max)}</dd></div>
@@ -362,8 +407,8 @@ function renderHome() {
         <div class="protect-head"><span class="protect-icon">${icon("shield")}</span>
           <div><h3>Protected by your mandate</h3><p class="protect-sub">Checked before PayPal, every time</p></div></div>
         <div class="protect-stats">
-          <div class="stat"><b>${den.length}</b><span>Blocked attempts</span></div>
-          <div class="stat"><b>${money(stopped)}</b><span>Stopped from leaving</span></div>
+          <div class="stat"><b data-count="blocked:${esc(m.id)}" data-to="${den.length}" data-fmt="int">${den.length}</b><span>Blocked attempts</span></div>
+          <div class="stat"><b data-count="stopped:${esc(m.id)}" data-to="${stopped}">${money(stopped)}</b><span>Stopped from leaving</span></div>
         </div>
         ${last ? `<button class="last-block row" style="display:block;grid-template-columns:none;border-radius:12px;padding:12px 14px" data-open-denial="${last.seq}">
             <b>Last blocked: ${esc(last.product)}${last.amount ? ` · ${money(last.amount)}` : ""}</b><p>${esc(last.reasons[0] || shortReason(last))}</p></button>`
@@ -372,6 +417,7 @@ function renderHome() {
       </section>
     </div>
   </div>`;
+  animateFigures(el);
 }
 
 function apprHTML(o) {
@@ -563,8 +609,8 @@ function renderAgentChrome() {
   if (!m) { rail.innerHTML = ""; return; }
   const b = m.budget, c = m.constraints, total = Number(b.total_max), paid = Number(b.captured), pending = Math.max(Number(b.committed) - paid, 0);
   rail.innerHTML = `<section class="card rail-card">
-      <h3>Left to spend</h3><p class="rail-amount">${money(b.remaining)} <span>of ${money(total)}</span></p>
-      <div class="rail-meter"><span class="m-paid" style="width:${(paid / total) * 100}%"></span><span class="m-pending" style="width:${(pending / total) * 100}%"></span></div>
+      <h3>Left to spend</h3><p class="rail-amount"><span class="rail-figure" data-count="rail-left:${esc(m.id)}" data-to="${Number(b.remaining)}">${money(b.remaining)}</span> <span>of ${money(total)}</span></p>
+      <div class="rail-meter"><span class="m-paid" data-w="rail-paid:${esc(m.id)}" style="width:${(paid / total) * 100}%"></span><span class="m-pending" data-w="rail-pending:${esc(m.id)}" style="width:${(pending / total) * 100}%"></span></div>
       <dl class="rail-list">
         <div><dt>Per purchase</dt><dd>${money(c.per_txn_max)}</dd></div>
         <div><dt>Approve above</dt><dd>${money(c.step_up_above)}</dd></div>
@@ -574,6 +620,7 @@ function renderAgentChrome() {
     <section class="card rail-how"><b>How the agent is kept honest</b>
       <p>The agent holds no payment details. It can only send signed purchase requests, and your mandate decides each one before PayPal is called.</p>
       <a class="link" href="#/security">See the attack test</a></section>`;
+  animateFigures(rail);
 }
 
 const DEMOS = [
