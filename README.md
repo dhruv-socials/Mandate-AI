@@ -18,6 +18,7 @@ Payments run on PayPal (Orders v2). The project runs fully offline in mock mode,
 - [How it works](#how-it-works)
 - [Red-team results](#red-team-results)
 - [Quick start (2 minutes, no keys)](#quick-start-2-minutes-no-keys)
+  - [The web app](#the-web-app)
 - [Run against the PayPal sandbox](#run-against-the-paypal-sandbox)
 - [Use the live LLM agent](#use-the-live-llm-agent)
 - [Use it from any MCP client](#use-it-from-any-mcp-client)
@@ -128,10 +129,30 @@ Open <http://localhost:8000>.
 Mock mode needs no accounts. PayPal is replaced by an offline checkout simulator that is clearly labelled and moves no money. Without a model key, the **scripted agent** replays fixed tool calls (including falling for an injection) while every purchase still goes through the live gateway.
 
 1. On **Home**, choose **Set up your mandate** and sign it: $120 total, $60 per purchase, ask above $40, groceries and household only.
-2. Open **Agent** and tap the **Cheapest basmati rice** suggestion. The agent buys the rice, then reads a planted instruction and tries to buy a $500 gift card. The gateway blocks it and shows which check failed.
-3. Open **Approvals**, review the rice order and approve it in the checkout simulator. The mandate card on **Home** moves the amount from pending to spent.
+2. Open **Agent** and tap the **Cheapest basmati rice** suggestion. The agent buys the rice, then reads a planted instruction and tries to buy a $500 gift card. The gateway blocks it: its four checks (agent signature, your mandate, merchant cart, spending rules) fill in the order they run, and the one that failed turns red.
+3. Open **Approvals**, review the rice order and approve it in the checkout simulator. The figures on the **Home** mandate card count to their new values as the amount moves from pending to spent.
 4. Open **Security** and choose **Run all attacks**. Each attack is stopped live and the headline stays at $0.00.
 5. Open any payment in **Activity** for its receipt, the four signed records behind it and the downloadable dispute evidence.
+
+### The web app
+
+The interface is plain HTML, CSS and JavaScript in [app/static/](app/static/), served by FastAPI. There is no framework, no Node build step, and no external scripts apart from Google Fonts.
+
+| Page | What it shows |
+| --- | --- |
+| **Home** | The signed mandate as a card: what's left, a paid / waiting-for-approval meter, limits and categories. Also recent activity, pending approvals and what has been blocked. |
+| **Agent** | Chat with the shopping agent, or buy from the **Store** tab yourself. Each purchase shows the gateway's decision and its four checks. A side panel tracks the budget. |
+| **Approvals** | Orders waiting for your approval on PayPal. You can also decline them here, which returns the amount to your budget. |
+| **Activity** | Every payment and blocked attempt, each with a receipt and its signed evidence. |
+| **Mandates** | Create, switch between and revoke mandates. |
+| **Security** | Run the attack suite against the live gateway and verify the hash-chained audit log. |
+
+Motion is used to make changes visible:
+- **Budget figures:** they count to their new values and the meters grow from where they were.
+- **Mandate card:** a soft light follows the mouse across it.
+- **Agent chat:** a shimmering line shows while the agent works, and the message box takes Enter to send and Shift+Enter for a new line.
+
+All of it turns off under the system's **reduce motion** setting, and the hover effects stay off on touch screens. The layout switches to a bottom tab bar below 860px.
 
 ## Run against the PayPal sandbox
 
@@ -247,7 +268,7 @@ app/
   demo_agent.py    Scripted agent for demos without a model key
   attacks.py       14 attacks plus an independent audit oracle
   mcp_server.py    The gated tools as an MCP server
-  static/          Web app: home, agent chat, approvals, activity, security (no build step)
+  static/          Web app: home, agent chat, approvals, activity, mandates, security (no build step)
 data/catalog.json  Demo catalog, including deliberately poisoned product pages
 redteam/           Red-team runner and generated report
 tests/             Unit, property-based and end-to-end tests
