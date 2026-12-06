@@ -179,6 +179,14 @@ main { padding: 8px 32px 48px; outline: none; }
 }
 .mcard .guilloche { position: absolute; right: -90px; top: -120px; width: 440px; height: 440px; z-index: -1; opacity: .9; }
 .mcard .guilloche ellipse { fill: none; stroke: rgba(255,255,255,.075); stroke-width: 1; }
+.mcard::before, .mcard::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .3s; }
+/* a soft light that follows the pointer, and one glare pass on hover (mouse users only) */
+.mcard::before { background: radial-gradient(340px circle at var(--mx, 70%) var(--my, 30%), rgba(190, 180, 255, .42), rgba(150, 135, 255, .14) 42%, transparent 70%); }
+.mcard::after { background: linear-gradient(105deg, transparent 36%, rgba(255,255,255,.09) 45%, rgba(255,255,255,.18) 50%, rgba(255,255,255,.09) 55%, transparent 64%); transform: translateX(-100%); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .mcard:hover::before { opacity: 1; }
+  .mcard:hover::after { opacity: 1; transform: translateX(100%); transition: transform 1s cubic-bezier(.2, .8, .2, 1), opacity .2s; }
+}
 .mcard-top { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
 .mcard-label { font-size: 13px; color: rgba(255,255,255,.7); font-weight: 600; }
 .mcard-desc { font-size: 17px; font-weight: 600; margin-top: 4px; max-width: 34ch; line-height: 1.35; }

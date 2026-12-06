@@ -993,6 +993,20 @@ function bind() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden) closeDrawer(); });
   $("#scrim").addEventListener("click", closeDrawer);
 
+  // The mandate card's spotlight follows the mouse (the CSS only shows it on hover devices).
+  let spot = 0;
+  document.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse" || REDUCED || spot) return;
+    spot = requestAnimationFrame(() => {
+      spot = 0;
+      const card = e.target.closest?.(".mcard");
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+      card.style.setProperty("--my", `${e.clientY - r.top}px`);
+    });
+  }, { passive: true });
+
   document.addEventListener("click", async (e) => {
     const t = e.target.closest("button, a, [data-open-order], [data-open-denial]");
     if (!t) return;
