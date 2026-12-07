@@ -20,7 +20,7 @@
         <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9"/><path d="M9 22V10l7 7 7-7v12"/></svg>
         <span>Mandate</span>
       </a>
-      <nav class="nav" id="nav"></nav>
+      <div class="nav-wrap slide-host"><span class="slide-pill" id="nav-pill" aria-hidden="true"></span><nav class="nav" id="nav"></nav></div>
       <div class="sidebar-foot" id="env-card"></div>
     </aside>
 
@@ -57,7 +57,8 @@
                   <p class="chat-name">Shopping agent</p>
                   <p class="chat-sub" id="agent-sub">Spends only within your mandate</p>
                 </div>
-                <div class="segmented" role="tablist" aria-label="Agent view">
+                <div class="segmented slide-host" role="tablist" aria-label="Agent view">
+                  <span class="slide-pill seg-thumb" id="seg-thumb" aria-hidden="true"></span>
                   <button role="tab" class="seg is-active" aria-selected="true" data-seg="chat">Chat</button>
                   <button role="tab" class="seg" aria-selected="false" data-seg="store">Store</button>
                 </div>

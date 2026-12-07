@@ -68,7 +68,15 @@ img, svg { display: block; }
 }
 .nav a svg { width: 20px; height: 20px; flex: none; }
 .nav a:hover { background: var(--surface-2); color: var(--ink); }
-.nav a.is-active { background: var(--brand-soft); color: var(--brand); }
+.nav a.is-active { color: var(--brand); }
+/* One pill slides to the selected item. It sits behind the items (z-index -1 inside an
+   isolated host); until JS has placed it, the selected item paints its own background. */
+.slide-host { position: relative; isolation: isolate; }
+.slide-pill { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: -1; pointer-events: none; transition: transform .32s cubic-bezier(.3, .9, .3, 1), width .32s, height .32s; }
+.nav-wrap .slide-pill { background: var(--brand-soft); border-radius: 10px; }
+.nav-wrap:not([data-ready]) .nav a.is-active { background: var(--brand-soft); }
+.nav a.is-active:hover { background: transparent; }
+@media (prefers-reduced-motion: reduce) { .slide-pill { transition: none; } }
 .nav-badge { margin-left: auto; min-width: 22px; padding: 0 7px; border-radius: 99px; background: var(--wait); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
 .sidebar-foot { margin-top: auto; }
 .env {
@@ -296,7 +304,9 @@ main { padding: 8px 32px 48px; outline: none; }
 .chat-sub b { color: var(--ok); font-weight: 600; }
 .segmented { display: inline-flex; background: #EEEEF4; border-radius: 10px; padding: 3px; }
 .seg { border: 0; background: transparent; padding: 6px 14px; border-radius: 8px; font-weight: 600; font-size: 13.5px; color: var(--muted); cursor: pointer; }
-.seg.is-active { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.seg.is-active { color: var(--ink); }
+.seg-thumb { background: #fff; border-radius: 8px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.segmented:not([data-ready]) .seg.is-active { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 
 .chat-body { flex: 1; overflow-y: auto; padding: 22px 22px 8px; display: flex; flex-direction: column; gap: 14px; scroll-behavior: smooth; }
 .msg { display: flex; gap: 10px; max-width: 100%; }

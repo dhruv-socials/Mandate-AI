@@ -958,7 +958,24 @@ function renderNav() {
   bell.hidden = !count;
   bell.textContent = count;
   $("#bell").setAttribute("aria-label", count ? `${count} approvals waiting` : "Approvals");
+  slidePill($("#nav-pill"), $("#nav a.is-active"));
 }
+
+// Moves a .slide-pill under the selected item. The first placement (and every one under
+// reduced motion) is instant; after that the CSS transition makes it slide.
+function slidePill(pill, target) {
+  if (!pill || !target || !target.offsetParent) return; // hidden (mobile sidebar, inactive view)
+  const instant = REDUCED || !pill.dataset.placed;
+  if (instant) pill.style.transition = "none";
+  pill.style.transform = `translate(${target.offsetLeft}px, ${target.offsetTop}px)`;
+  pill.style.width = `${target.offsetWidth}px`;
+  pill.style.height = `${target.offsetHeight}px`;
+  if (instant) { pill.getBoundingClientRect(); pill.style.transition = ""; }
+  pill.dataset.placed = "1";
+  pill.parentElement.dataset.ready = "";
+}
+const placeSegThumb = () => slidePill($("#seg-thumb"), $(".seg.is-active"));
+const placePills = () => { slidePill($("#nav-pill"), $("#nav a.is-active")); placeSegThumb(); };
 
 function renderEnv() {
   const c = state.config;
@@ -993,6 +1010,7 @@ function route() {
   document.title = `${title} · Mandate`;
   renderNav();
   renderView();
+  if (v === "agent") placeSegThumb();
   if (changed && v !== "agent") window.scrollTo(0, 0);
   if (v === "security" && changed) state.attackEnter = true;
   if (v === "security" && !state.attacks) api("/api/attacks").then((r) => { state.attacks = r.attacks; renderAttackList(); });
@@ -1028,6 +1046,8 @@ function handleReturn() {
 // ------------------------------------------------------------------ events
 function bind() {
   window.addEventListener("hashchange", route);
+  window.addEventListener("resize", placePills, { passive: true });
+  document.fonts?.ready.then(placePills); // item widths change once the web font arrives
   window.addEventListener("scroll", () => $(".appbar").classList.toggle("is-scrolled", window.scrollY > 4), { passive: true });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden) closeDrawer(); });
   $("#scrim").addEventListener("click", closeDrawer);
@@ -1079,6 +1099,7 @@ function bind() {
     if ("buy" in d) return storeBuy(t.closest(".scard"));
     if (d.seg) {
       $$(".seg").forEach((s) => { s.classList.toggle("is-active", s === t); s.setAttribute("aria-selected", s === t); });
+      placeSegThumb();
       const store = d.seg === "store";
       $("#chat-body").hidden = store; $("#composer").hidden = store; $("#store").hidden = !store;
       if (store && !$("#store-grid").children.length) loadStore();
