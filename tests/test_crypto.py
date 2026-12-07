@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from app.crypto import Identity, SignatureError, b64url, b64url_decode, public_key_from_did, verify_jws
@@ -41,9 +43,26 @@ def test_kid_swap_is_rejected():
         verify_jws(f"{fake_header}.{p}.{s}")
 
 
-def test_malformed_token():
+def _token(header, payload=None) -> str:
+    return f"{b64url(json.dumps(header).encode())}.{b64url(json.dumps(payload or {}).encode())}.AAAA"
+
+
+MALFORMED = {
+    "not three parts": "not-a-jws",
+    "header is a list": _token([]),
+    "payload is a list": _token({"alg": "EdDSA", "kid": Identity.generate("a").did}, []),
+    "no kid": _token({"alg": "EdDSA"}),
+    "kid is a number": _token({"alg": "EdDSA", "kid": 123}),
+    "kid is null": _token({"alg": "EdDSA", "kid": None}),
+    "kid not base58": _token({"alg": "EdDSA", "kid": "did:key:z0OIl"}),
+    "kid not a did:key": _token({"alg": "EdDSA", "kid": "did:web:example.com"}),
+}
+
+
+@pytest.mark.parametrize("case", MALFORMED)
+def test_malformed_token_is_a_signature_error_not_a_crash(case):
     with pytest.raises(SignatureError):
-        verify_jws("not-a-jws")
+        verify_jws(MALFORMED[case])
 
 
 def test_concurrent_key_creation_yields_one_key(tmp_path):

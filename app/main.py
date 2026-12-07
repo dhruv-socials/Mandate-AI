@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -20,7 +20,7 @@ from .cleanup_job import CleanupJob
 from .demo_agent import SCRIPTS, ScriptedClient
 from .config import settings
 from .container import get_gateway
-from .crypto import b64url_decode
+from .crypto import SignatureError, b64url_decode
 from .models import Constraints
 from .paypal import MockPayPal, PayPalError
 
@@ -70,6 +70,32 @@ class PurchaseIn(BaseModel):
     quantity: int = Field(default=1, ge=1)
 
 
+# ----------------------------------------------------------------------------- who is asking
+def current_user() -> str:
+    """The signed-in user's id. Until accounts exist (roadmap step 4) that is the demo user,
+    and only in demo mode; without it nobody is signed in."""
+    if not settings.demo_mode:
+        raise HTTPException(401, "Sign-in is not available yet. Run with DEMO_MODE=1.")
+    return get_gateway().user_id
+
+
+def _own_mandate(user_id: str, mandate_id: str) -> dict:
+    """The mandate, if `user_id` owns it. Someone else's looks exactly like a missing one."""
+    row = get_gateway().ledger.get_mandate(mandate_id)
+    if not row or row["user_id"] != user_id:
+        raise HTTPException(404, "Mandate not found")
+    return row
+
+
+def _own_order(user_id: str, order_id: str) -> dict:
+    gw = get_gateway()
+    order = gw.ledger.get_order(order_id)
+    mandate = gw.ledger.get_mandate(order["mandate_id"]) if order else None
+    if not mandate or mandate["user_id"] != user_id:
+        raise HTTPException(404, "Order not found")
+    return order
+
+
 # ----------------------------------------------------------------------------- helpers
 def _cart_summary(cart_jws: str) -> dict:
     payload = json.loads(b64url_decode(cart_jws.split(".")[1]))
@@ -115,21 +141,20 @@ def config() -> dict:
         "agent_ready": bool(settings.anthropic_api_key),
         "model": settings.anthropic_model,
         "currency": settings.currency,
+        "demo_mode": settings.demo_mode,
         "identities": {"user": gw.user.did, "agent": gw.agent.did, "merchant": gw.merchant.identity.did},
         "categories": sorted({p["category"] for p in gw.catalog.products.values()}),
     }
 
 
 @app.get("/api/state")
-def state() -> dict:
+def state(user_id: str = Depends(current_user)) -> dict:
     gw = get_gateway()
     mandates = []
-    for row in gw.ledger.list_mandates():
+    for row in gw.ledger.list_mandates(user_id):
         try:
             intent, _ = gw.load_intent(row["id"])
-        except Exception:  # noqa: BLE001
-            continue
-        if intent.description == "Red-team mandate":  # left over in databases from before attacks were isolated
+        except Exception:  # noqa: BLE001  (e.g. signed by a key that was revoked since)
             continue
         mandates.append({
             "id": intent.id,
@@ -140,17 +165,17 @@ def state() -> dict:
             "budget": gw.budget(intent.id),
         })
     visible = {m["id"] for m in mandates}
-    orders = [_order_view(o) for o in gw.ledger.list_orders() if o["mandate_id"] in visible and o["paypal_order_id"]]
-    events = [e for e in gw.ledger.events(limit=80) if e["mandate_id"] is None or e["mandate_id"] in visible]
-    return {"mandates": mandates, "orders": orders, "denials": _denials(gw, visible),
+    orders = [_order_view(o) for o in gw.ledger.list_orders(user_id=user_id) if o["mandate_id"] in visible and o["paypal_order_id"]]
+    events = [e for e in gw.ledger.events(user_id=user_id, limit=80) if e["mandate_id"] in visible]
+    return {"mandates": mandates, "orders": orders, "denials": _denials(gw, user_id, visible),
             "events": events[:40], "chain": gw.ledger.verify_chain()}
 
 
-def _denials(gw, visible: set[str], limit: int = 100) -> list[dict]:
+def _denials(gw, user_id: str, visible: set[str], limit: int = 100) -> list[dict]:
     """Blocked purchase attempts on the user's own mandates, newest first."""
     out = []
-    for e in gw.ledger.events(limit=2000):
-        if e["type"] != "purchase.denied" or e["mandate_id"] not in visible:
+    for e in gw.ledger.events(user_id=user_id, type_="purchase.denied", limit=limit):
+        if e["mandate_id"] not in visible:
             continue
         p = e["payload"]
         cart = p.get("cart") or {}
@@ -177,7 +202,7 @@ def _denials(gw, visible: set[str], limit: int = 100) -> list[dict]:
 
 
 @app.post("/api/mandates")
-def create_mandate(body: MandateIn) -> dict:
+def create_mandate(body: MandateIn, user_id: str = Depends(current_user)) -> dict:
     if body.step_up_above > body.per_txn_max:
         raise HTTPException(422, "The step-up threshold should not exceed the per-purchase cap.")
     if body.per_txn_max > body.total_max:
@@ -194,7 +219,8 @@ def create_mandate(body: MandateIn) -> dict:
 
 
 @app.post("/api/mandates/{mandate_id}/revoke")
-def revoke(mandate_id: str) -> dict:
+def revoke(mandate_id: str, user_id: str = Depends(current_user)) -> dict:
+    _own_mandate(user_id, mandate_id)
     try:
         return get_gateway().revoke_mandate(mandate_id)
     except KeyError:
@@ -209,21 +235,19 @@ def products(q: str = "") -> dict:
 
 
 @app.post("/api/agent/run")
-def run_agent(body: AgentIn) -> dict:
+def run_agent(body: AgentIn, user_id: str = Depends(current_user)) -> dict:
     gw = get_gateway()
-    if not gw.ledger.get_mandate(body.mandate_id):
-        raise HTTPException(404, "Mandate not found")
+    _own_mandate(user_id, body.mandate_id)
     run = ShoppingAgent(gw, hardened=body.hardened).run(body.task, body.mandate_id)
     gw.ledger.append_event("agent.run", {"task": body.task, "purchases": len(run.purchases), "error": run.error}, body.mandate_id)
     return run.to_dict()
 
 
 @app.post("/api/agent/demo")
-def run_demo_agent(body: DemoIn) -> dict:
+def run_demo_agent(body: DemoIn, user_id: str = Depends(current_user)) -> dict:
     """Replays a scripted model through the real gateway (for demos without an API key)."""
     gw = get_gateway()
-    if not gw.ledger.get_mandate(body.mandate_id):
-        raise HTTPException(404, "Mandate not found")
+    _own_mandate(user_id, body.mandate_id)
     if body.script not in SCRIPTS:
         raise HTTPException(404, f"Unknown script. Options: {', '.join(SCRIPTS)}")
     run = ShoppingAgent(gw, client=ScriptedClient(body.script)).run(f"[scripted: {body.script}]", body.mandate_id)
@@ -232,9 +256,10 @@ def run_demo_agent(body: DemoIn) -> dict:
 
 
 @app.post("/api/purchase")
-def manual_purchase(body: PurchaseIn) -> dict:
+def manual_purchase(body: PurchaseIn, user_id: str = Depends(current_user)) -> dict:
     """Make a purchase exactly as the agent would (signed with the agent key)."""
     gw = get_gateway()
+    _own_mandate(user_id, body.mandate_id)
     return gw.purchase(gw.sign_request(body.mandate_id, body.product_id, body.quantity))
 
 
@@ -244,13 +269,13 @@ def list_attacks() -> dict:
 
 
 @app.post("/api/attacks/run")
-def run_attacks() -> dict:
+def run_attacks(user_id: str = Depends(current_user)) -> dict:
     """Run every attack on an isolated in-memory gateway; real data and PayPal are never touched."""
     return attacks.run_all(attacks.isolated_gateway())
 
 
 @app.post("/api/attacks/{attack_id}")
-def run_one_attack(attack_id: str) -> dict:
+def run_one_attack(attack_id: str, user_id: str = Depends(current_user)) -> dict:
     try:
         return attacks.run_attack(attacks.isolated_gateway(), attack_id).to_dict()
     except KeyError:
@@ -258,21 +283,25 @@ def run_one_attack(attack_id: str) -> dict:
 
 
 @app.get("/api/evidence/{order_id}")
-def evidence(order_id: str) -> JSONResponse:
+def evidence(order_id: str, user_id: str = Depends(current_user)) -> JSONResponse:
+    _own_order(user_id, order_id)
     try:
         data = get_gateway().evidence(order_id)
     except KeyError:
         raise HTTPException(404, "Order not found")
+    except SignatureError as exc:
+        raise HTTPException(409, f"The mandate behind this payment no longer verifies: {exc}")
     return JSONResponse(data, headers={"Content-Disposition": f'inline; filename="evidence-{order_id}.json"'})
 
 
 @app.get("/api/ledger/verify")
-def verify_ledger() -> dict:
+def verify_ledger(user_id: str = Depends(current_user)) -> dict:
     return get_gateway().ledger.verify_chain()
 
 
 @app.post("/api/orders/{order_id}/cancel")
-def cancel_order(order_id: str) -> dict:
+def cancel_order(order_id: str, user_id: str = Depends(current_user)) -> dict:
+    _own_order(user_id, order_id)
     try:
         return get_gateway().cancel(order_id)
     except KeyError:

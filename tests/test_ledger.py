@@ -52,9 +52,11 @@ def test_event_inside_a_transaction_commits_and_rolls_back_with_it(tmp_path):
 
 def test_fresh_database_is_at_the_latest_schema(tmp_path):
     ledger = Ledger(tmp_path / "mandate.db")
-    assert ledger._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 2
+    assert ledger._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 3
     assert ledger._conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert {"idx_orders_mandate_status", "idx_events_mandate", "idx_events_ref", "idx_events_prev_hash"} <= indexes(ledger)
+    assert {"idx_mandates_user", "idx_mandates_agent", "idx_user_keys_user", "idx_agents_user"} <= indexes(ledger)
+    assert {"user_id", "issuer_did", "agent_did"} <= {r["name"] for r in ledger._conn.execute("PRAGMA table_info(mandates)")}
 
 
 def test_database_from_before_versioning_is_migrated_once(tmp_path):

@@ -40,6 +40,10 @@ class Settings:
     agent_max_turns: int = int(os.getenv("AGENT_MAX_TURNS", "12"))
     hardened_prompt: bool = _bool("HARDENED_PROMPT", True)
 
+    # Demo mode: everyone using the app is the built-in demo user, whose keys the server
+    # holds. There are no accounts yet, so with it off the user API answers 401.
+    demo_mode: bool = _bool("DEMO_MODE", True)
+
     data_dir: Path = Path(os.getenv("DATA_DIR", "./var"))
     # How often the background cleanup job runs (app/cleanup_job.py). 0 turns it off.
     cleanup_interval_seconds: float = float(os.getenv("CLEANUP_INTERVAL_SECONDS", "300"))

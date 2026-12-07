@@ -147,13 +147,23 @@ def verify_jws(token: str, expected_signer: str | None = None) -> tuple[dict[str
         signature = b64url_decode(sig_b64)
     except Exception as exc:  # noqa: BLE001
         raise SignatureError(f"malformed JWS: {exc}") from exc
+    if not isinstance(header, dict) or not isinstance(payload, dict):
+        raise SignatureError("malformed JWS: header and payload must be JSON objects")
     if header.get("alg") != "EdDSA":
         raise SignatureError(f"unsupported alg {header.get('alg')!r}")
-    signer = header.get("kid", "")
+    signer = header.get("kid")
+    if not isinstance(signer, str):
+        raise SignatureError("malformed JWS: no key id")
     if expected_signer is not None and signer != expected_signer:
         raise SignatureError("signed by an unexpected key")
     try:
-        public_key_from_did(signer).verify(signature, f"{header_b64}.{payload_b64}".encode())
+        public_key = public_key_from_did(signer)
+    except SignatureError:
+        raise
+    except Exception as exc:  # noqa: BLE001  (bad base58 and the like)
+        raise SignatureError("key id is not a valid did:key") from exc
+    try:
+        public_key.verify(signature, f"{header_b64}.{payload_b64}".encode())
     except InvalidSignature as exc:
         raise SignatureError("signature does not verify") from exc
     return payload, signer

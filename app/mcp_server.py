@@ -28,6 +28,10 @@ server = MCPServer(
 
 
 def _toolbox() -> ToolBox:
+    # This server signs purchases with the built-in agent key it holds, which only the demo
+    # user can delegate to. Agents with their own keys come with roadmap step 7.
+    if not settings.demo_mode:
+        raise RuntimeError("The in-process MCP server needs DEMO_MODE=1.")
     mandate_id = os.getenv("MANDATE_ID", "")
     if not mandate_id:
         raise RuntimeError("Set MANDATE_ID to the mandate this MCP session may spend under.")
@@ -55,5 +59,7 @@ def purchase(product_id: str, quantity: int = 1) -> dict:
 
 
 if __name__ == "__main__":
+    if not settings.demo_mode:
+        sys.exit("The in-process MCP server needs DEMO_MODE=1 (it signs with the built-in agent key).")
     CleanupJob(get_gateway, settings.cleanup_interval_seconds).start()  # daemon thread, ends with the process
     server.run("streamable-http" if "--http" in sys.argv else "stdio")

@@ -109,9 +109,58 @@ def _add_indexes(conn: sqlite3.Connection) -> None:
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_events_prev_hash ON events(prev_hash)")
 
 
+def _add_tenancy(conn: sqlite3.Connection) -> None:
+    """v3: users, their signing keys and their agents; mandates get an owner.
+
+    A mandate's owner is not trusted from this column alone: the gateway checks that the
+    mandate is signed by a key registered to that owner (MandateGateway.load_intent).
+    Mandates from older databases start with no owner and are assigned one by
+    MandateGateway.assign_owners(), which re-verifies each signature first. Orders and
+    audit events belong to whoever owns their mandate, so they get no column of their own
+    (and nothing outside the event hash decides who sees an event).
+    """
+    conn.execute("""CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        is_demo INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        disabled_at TEXT
+    )""")
+    # Keys that sign a user's mandates. custody: 'server' (held by this server, demo) or
+    # 'device' (held on the user's device; the server only ever sees the public key).
+    conn.execute("""CREATE TABLE IF NOT EXISTS user_keys (
+        did TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        label TEXT NOT NULL,
+        custody TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT  -- a revoked key's mandates stop verifying. Nothing sets it yet (step 6)
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_user_keys_user ON user_keys(user_id)")
+    # Agents a user can delegate mandates to. custody: 'server' (the built-in agent) or 'external'.
+    conn.execute("""CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        did TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        custody TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        disabled_at TEXT
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agents_user ON agents(user_id)")
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(mandates)")}
+    for col in ("user_id", "issuer_did", "agent_did"):  # copied from the verified JWS
+        if col not in cols:
+            conn.execute(f"ALTER TABLE mandates ADD COLUMN {col} TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_mandates_user ON mandates(user_id, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_mandates_agent ON mandates(agent_did)")
+
+
 # Run in order, once each. A database's PRAGMA user_version is the number it has had.
-# Append new steps at the end; never edit or reorder one that has shipped.
-MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_add_vault_payment, _add_indexes]
+# Append new steps at the end; never edit or reorder one that has shipped. SCHEMA above is
+# frozen (the first release's tables plus orders.vault_payment, which v1 adds to older files):
+# new tables and columns go only in a step here, never in SCHEMA.
+MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_add_vault_payment, _add_indexes, _add_tenancy]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
@@ -124,6 +173,7 @@ class Ledger:
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None, timeout=30)
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.RLock()
+        self._conn.execute("PRAGMA foreign_keys = ON")
         if self.db_path != ":memory:":
             # Readers don't block the writer (and vice versa) across processes.
             self._conn.execute("PRAGMA journal_mode=WAL")
@@ -187,7 +237,9 @@ class Ledger:
                 raise
             return {"seq": cur.lastrowid, "ts": ts, "type": type_, "hash": digest}
 
-    def events(self, mandate_id: str | None = None, ref: str | None = None, limit: int = 200) -> list[dict]:
+    def events(self, mandate_id: str | None = None, ref: str | None = None, limit: int = 200,
+               user_id: str | None = None, type_: str | None = None) -> list[dict]:
+        """Newest first. With user_id: only events on that user's mandates."""
         sql = "SELECT * FROM events"
         args: list[Any] = []
         clauses = []
@@ -197,6 +249,12 @@ class Ledger:
         if ref:
             clauses.append("ref = ?")
             args.append(ref)
+        if user_id:
+            clauses.append("mandate_id IN (SELECT id FROM mandates WHERE user_id = ?)")
+            args.append(user_id)
+        if type_:
+            clauses.append("type = ?")
+            args.append(type_)
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY seq DESC LIMIT ?"
@@ -216,19 +274,80 @@ class Ledger:
             prev = r["hash"]
         return {"valid": True, "events": len(rows), "head": prev}
 
-    # ---- mandates ----------------------------------------------------
-    def save_mandate(self, mandate_id: str, jws: str) -> None:
+    # ---- users, keys and agents ---------------------------------------
+    def ensure_user(self, user_id: str, display_name: str, is_demo: bool = False) -> None:
         with self._lock:
-            self._conn.execute("INSERT INTO mandates (id, jws, created_at) VALUES (?,?,?)", (mandate_id, jws, utcnow().isoformat()))
+            self._conn.execute("INSERT OR IGNORE INTO users (id, display_name, is_demo, created_at) VALUES (?,?,?,?)",
+                               (user_id, display_name, int(is_demo), utcnow().isoformat()))
+
+    def get_user(self, user_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def register_user_key(self, did: str, user_id: str, label: str, custody: str) -> None:
+        """Register a key that signs `user_id`'s mandates. Idempotent; a key has one owner for good."""
+        with self.transaction() as conn:
+            conn.execute("INSERT OR IGNORE INTO user_keys (did, user_id, label, custody, created_at) VALUES (?,?,?,?,?)",
+                         (did, user_id, label, custody, utcnow().isoformat()))
+            owner = conn.execute("SELECT user_id FROM user_keys WHERE did = ?", (did,)).fetchone()["user_id"]
+        if owner != user_id:
+            raise ValueError(f"key {did[:24]}... already belongs to another user")
+
+    def get_user_key(self, did: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM user_keys WHERE did = ?", (did,)).fetchone()
+        return dict(row) if row else None
+
+    def register_agent(self, agent_id: str, user_id: str, did: str, label: str, custody: str) -> None:
+        """Register an agent for `user_id`. Idempotent; an agent key belongs to one user for good."""
+        with self.transaction() as conn:
+            conn.execute("INSERT OR IGNORE INTO agents (id, user_id, did, label, custody, created_at) VALUES (?,?,?,?,?,?)",
+                         (agent_id, user_id, did, label, custody, utcnow().isoformat()))
+            row = conn.execute("SELECT id, user_id FROM agents WHERE did = ?", (did,)).fetchone()
+        if row is None or row["user_id"] != user_id or row["id"] != agent_id:
+            raise ValueError(f"agent {did[:24]}... is already registered differently")
+
+    def get_agent(self, did: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM agents WHERE did = ?", (did,)).fetchone()
+        return dict(row) if row else None
+
+    # ---- mandates ----------------------------------------------------
+    def save_mandate(self, mandate_id: str, jws: str, user_id: str, issuer_did: str, agent_did: str) -> None:
+        with self._lock:
+            self._conn.execute("INSERT INTO mandates (id, jws, created_at, user_id, issuer_did, agent_did) VALUES (?,?,?,?,?,?)",
+                               (mandate_id, jws, utcnow().isoformat(), user_id, issuer_did, agent_did))
 
     def get_mandate(self, mandate_id: str) -> dict | None:
         with self._lock:
             row = self._conn.execute("SELECT * FROM mandates WHERE id = ?", (mandate_id,)).fetchone()
         return dict(row) if row else None
 
-    def list_mandates(self) -> list[dict]:
+    def list_mandates(self, user_id: str) -> list[dict]:
         with self._lock:
-            return [dict(r) for r in self._conn.execute("SELECT * FROM mandates ORDER BY created_at DESC").fetchall()]
+            rows = self._conn.execute("SELECT * FROM mandates WHERE user_id = ? ORDER BY created_at DESC", (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def unowned_mandates(self) -> list[dict]:
+        """Mandates from before owners existed, not yet assigned one (or never assignable)."""
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM mandates WHERE user_id IS NULL AND status != 'quarantined'").fetchall()
+        return [dict(r) for r in rows]
+
+    def assign_owner(self, mandate_id: str, user_id: str, issuer_did: str, agent_did: str) -> bool:
+        """Set an unowned mandate's owner. Never changes an owner once set."""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE mandates SET user_id = ?, issuer_did = ?, agent_did = ? WHERE id = ? AND user_id IS NULL AND status != 'quarantined'",
+                (user_id, issuer_did, agent_did, mandate_id))
+        return cur.rowcount == 1
+
+    def quarantine_mandate(self, mandate_id: str) -> bool:
+        """Hide an unowned mandate for good: shown to no one, never spendable. The row is kept."""
+        with self._lock:
+            cur = self._conn.execute("UPDATE mandates SET status = 'quarantined' WHERE id = ? AND user_id IS NULL", (mandate_id,))
+        return cur.rowcount == 1
 
     def set_mandate_status(self, mandate_id: str, status: str) -> None:
         with self._lock:
@@ -343,10 +462,18 @@ class Ledger:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def list_orders(self, mandate_id: str | None = None) -> list[dict]:
+    def list_orders(self, mandate_id: str | None = None, user_id: str | None = None) -> list[dict]:
+        """Newest first. With user_id: only orders on that user's mandates."""
+        sql, args = "SELECT * FROM orders", []
+        clauses = []
+        if mandate_id:
+            clauses.append("mandate_id = ?")
+            args.append(mandate_id)
+        if user_id:
+            clauses.append("mandate_id IN (SELECT id FROM mandates WHERE user_id = ?)")
+            args.append(user_id)
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
         with self._lock:
-            if mandate_id:
-                rows = self._conn.execute("SELECT * FROM orders WHERE mandate_id = ? ORDER BY created_at DESC", (mandate_id,)).fetchall()
-            else:
-                rows = self._conn.execute("SELECT * FROM orders ORDER BY created_at DESC").fetchall()
+            rows = self._conn.execute(sql + " ORDER BY created_at DESC", args).fetchall()
         return [dict(r) for r in rows]

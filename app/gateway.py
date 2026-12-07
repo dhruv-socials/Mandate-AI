@@ -54,14 +54,24 @@ _NOT_CAPTURED = ("CREATED", "SAVED", "APPROVED", "PAYER_ACTION_REQUIRED", "VOIDE
 log = logging.getLogger(__name__)
 
 
-def verify_mandate_jws(token: str, user_did: str) -> tuple[dict[str, Any], str]:
-    """Verify an intent mandate: signed by the user, and naming that same key as its issuer.
+# The one user that exists until accounts do (roadmap step 4). The server holds its key.
+DEMO_USER_ID = "u_demo"
 
-    The signature alone proves who signed; the issuer field is who the mandate claims to
-    be from. They must agree, or a mandate could be signed by one key while saying it
-    speaks for someone else.
+
+def agent_id_for(did: str) -> str:
+    """Stable agent id from its key, so every process registers the same id."""
+    return "ag_" + sha256_hex(did)[:16]
+
+
+def verify_mandate_jws(token: str) -> tuple[dict[str, Any], str]:
+    """Check an intent mandate's signature, and that it names its own signer as issuer.
+
+    The signature alone proves which key signed; the issuer field is who the mandate claims
+    to be from. They must agree, or a mandate could be signed by one key while saying it
+    speaks for someone else. Whether that key may sign for the mandate's owner is checked
+    against the key registry by MandateGateway.verify_mandate.
     """
-    payload, signer = verify_jws(token, expected_signer=user_did)
+    payload, signer = verify_jws(token)
     if not isinstance(payload, dict) or payload.get("issuer") != signer:
         raise SignatureError("mandate issuer does not match its signer")
     return payload, signer
@@ -107,6 +117,13 @@ class MandateGateway:
         self.merchant = Merchant(catalog, merchant_identity)
         self.vault_enabled = vault_enabled
         self.approval_timeout = approval_timeout
+        # The server-held user and agent keys belong to the built-in demo user. Registering
+        # is idempotent, so the web server and the MCP server can both do it at start-up.
+        self.user_id = DEMO_USER_ID
+        ledger.ensure_user(DEMO_USER_ID, "Demo user", is_demo=True)
+        ledger.register_user_key(user.did, DEMO_USER_ID, "Server-held demo key", custody="server")
+        ledger.register_agent(agent_id_for(agent.did), DEMO_USER_ID, agent.did, "Built-in agent", custody="server")
+        self.assign_owners()
 
     # ------------------------------------------------------------------ mandates
     def create_mandate(self, description: str, constraints: Constraints, valid_days: int = 30, agent_did: str | None = None) -> dict:
@@ -121,7 +138,7 @@ class MandateGateway:
             valid_until=now + timedelta(days=valid_days),
         )
         jws = self.user.sign(intent.model_dump(mode="json"))
-        self.ledger.save_mandate(intent.id, jws)
+        self.ledger.save_mandate(intent.id, jws, user_id=self.user_id, issuer_did=intent.issuer, agent_did=intent.agent)
         self.ledger.append_event("mandate.signed", {"intent": intent.model_dump(mode="json"), "intent_hash": sha256_hex(jws)}, intent.id)
         return {"mandate_id": intent.id, "jws": jws, "intent": intent.model_dump(mode="json")}
 
@@ -133,12 +150,62 @@ class MandateGateway:
         self.ledger.append_event("mandate.revoked", {"by": self.user.did}, mandate_id)
         return {"mandate_id": mandate_id, "status": "revoked"}
 
+    def verify_mandate(self, row: dict) -> tuple[dict[str, Any], str]:
+        """A stored mandate is genuine only if it is signed by an active key of its owner.
+
+        The owner column alone proves nothing: the key registry has to agree. The row's id and
+        its copied issuer and agent columns must match the signed contents too, so an edited
+        row (or one mandate's JWS stored under another's id) is caught, not trusted.
+        """
+        payload, signer = verify_mandate_jws(row["jws"])
+        key = self.ledger.get_user_key(signer)
+        if key is None or key["revoked_at"] is not None or row["user_id"] is None or key["user_id"] != row["user_id"]:
+            raise SignatureError("mandate is not signed by an active key of its owner")
+        if payload.get("id") != row["id"] or row["issuer_did"] != signer or row["agent_did"] != payload.get("agent"):
+            raise SignatureError("mandate record does not match its signed contents")
+        return payload, signer
+
+    def _still_verifies(self, row: dict | None) -> bool:
+        try:
+            return row is not None and bool(self.verify_mandate(row))
+        except SignatureError:
+            return False
+
     def load_intent(self, mandate_id: str) -> tuple[IntentMandate, dict]:
         row = self.ledger.get_mandate(mandate_id)
         if not row:
             raise KeyError(mandate_id)
-        payload, _ = verify_mandate_jws(row["jws"], self.user.did)
+        payload, _ = self.verify_mandate(row)
         return IntentMandate.model_validate(payload), row
+
+    def assign_owners(self) -> dict:
+        """Give mandates from before owners existed their owner: whoever holds the signing key.
+
+        Each signature is verified first. Old red-team mandates (from before attacks ran on a
+        throwaway gateway) are quarantined. Mandates signed by a key nobody has registered stay
+        unowned: hidden and unspendable, but kept, and assigned if that key is registered later.
+        """
+        counts = {"assigned": 0, "quarantined": 0, "unowned": 0}
+        for row in self.ledger.unowned_mandates():
+            try:
+                payload, signer = verify_mandate_jws(row["jws"])
+            except Exception as exc:  # noqa: BLE001  (one bad row must never stop start-up)
+                log.warning("Mandate %s does not verify (%s); leaving it without an owner.", row["id"], exc)
+                counts["unowned"] += 1
+                continue
+            if payload.get("description") == "Red-team mandate":
+                counts["quarantined"] += self.ledger.quarantine_mandate(row["id"])
+                continue
+            key = self.ledger.get_user_key(signer)
+            agent = payload.get("agent")
+            if key is None or key["revoked_at"] is not None or not isinstance(agent, str):
+                counts["unowned"] += 1
+                continue
+            counts["assigned"] += self.ledger.assign_owner(row["id"], key["user_id"], signer, agent)
+        if any(counts.values()):
+            log.info("Mandate owners: %(assigned)d assigned, %(quarantined)d old red-team mandates quarantined, "
+                     "%(unowned)d signed by unregistered keys left hidden", counts)
+        return counts
 
     def budget(self, mandate_id: str) -> dict:
         intent, row = self.load_intent(mandate_id)
@@ -343,6 +410,11 @@ class MandateGateway:
             if status == "awaiting_approval":  # a `capturing` order stays held until checked
                 self.ledger.transition(pm_id, "awaiting_approval", status="cancelled")
             refusal = "mandate revoked"
+        elif not self._still_verifies(row):
+            # e.g. its key was revoked since the purchase: treat it like a revoked mandate.
+            if status == "awaiting_approval":
+                self.ledger.transition(pm_id, "awaiting_approval", status="cancelled")
+            refusal = "mandate no longer verifies"
         elif utcnow() - datetime.fromisoformat(order["created_at"]) > self.approval_timeout:
             if status == "awaiting_approval":
                 self.ledger.transition(pm_id, "awaiting_approval", status="expired")
@@ -603,7 +675,7 @@ class MandateGateway:
         if not order:
             raise KeyError(paypal_order_id)
         mandate = self.ledger.get_mandate(order["mandate_id"])
-        intent_payload, user_did = verify_mandate_jws(mandate["jws"], self.user.did)
+        intent_payload, user_did = self.verify_mandate(mandate)
         cart_payload, merchant_did = verify_jws(order["cart_jws"], expected_signer=self.merchant.identity.did)
         req_payload, agent_did = verify_jws(order["request_jws"])
         return {

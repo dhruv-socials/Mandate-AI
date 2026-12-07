@@ -230,6 +230,8 @@ Example client config for stdio:
 }
 ```
 
+The MCP server signs purchases with the built-in agent's key, so it runs only in demo mode (the default).
+
 The design point: a payment toolkit gives an agent the ability to pay. Putting Mandate AI in front of it gives the agent limits it cannot override.
 
 ## API
@@ -284,6 +286,7 @@ docs/              Screenshots
 
 - No purchase outside the user's signed constraints reaches PayPal, whatever the model says.
 - Prices come only from merchant-signed carts.
+- A mandate counts only if it is signed by a key registered to the user who owns it.
 - Each agent has its own key; a mandate works only for the agent it was delegated to.
 - Replayed requests are refused, and replayed carts are never charged twice.
 - Budget checks and reservations are atomic, so concurrent requests cannot overspend.
@@ -292,8 +295,8 @@ docs/              Screenshots
 
 **Current limits (this is an early-stage project)**
 
-- There is no user login yet, and the user's signing key is held by the server rather than the user's device.
-- One user, one agent and one merchant key per server instance.
+- There is no user login yet. The data model has users, their signing keys and their agents, but the app runs in demo mode (`DEMO_MODE`, on by default) as one built-in user, and every API call acts for that user. With demo mode off the user API answers `401` until login exists.
+- The demo user's signing key is held by the server rather than the user's device, and there is one built-in agent and one merchant key per server instance.
 - Carts contain a single product.
 
 ## Testing

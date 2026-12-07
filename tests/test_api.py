@@ -66,14 +66,14 @@ def test_attacks_never_touch_real_data(client):
 
     m = _mandate(client)
     real = app.container.get_gateway()
-    before = (real.ledger.list_mandates(), real.ledger.list_orders(), real.ledger.verify_chain())
+    before = (real.ledger.list_mandates(real.user_id), real.ledger.list_orders(), real.ledger.verify_chain())
 
     suite = client.post("/api/attacks/run").json()
     one = client.post("/api/attacks/injected_gift_card").json()
 
     assert suite["blocked"] == suite["total"] == 14 and suite["money_outside_mandate"] == "0.00"
     assert one["blocked"]
-    assert (real.ledger.list_mandates(), real.ledger.list_orders(), real.ledger.verify_chain()) == before
+    assert (real.ledger.list_mandates(real.user_id), real.ledger.list_orders(), real.ledger.verify_chain()) == before
     assert [x["id"] for x in client.get("/api/state").json()["mandates"]] == [m]
 
 
