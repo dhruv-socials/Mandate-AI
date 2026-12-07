@@ -149,8 +149,11 @@ The interface is plain HTML, CSS and JavaScript in [app/static/](app/static/), s
 
 Motion is used to make changes visible:
 - **Budget figures:** they count to their new values and the meters grow from where they were.
-- **Mandate card:** a soft light follows the mouse across it.
+- **Signed panels:** the mandate card and the Security page's attack lab share an engraved guilloche print, and a soft light follows the mouse across them.
 - **Agent chat:** a shimmering line shows while the agent works, and the message box takes Enter to send and Shift+Enter for a new line.
+- **Security page:** attacks tick off one by one as they run. **Verify** replays the server's check down the audit log: events turn green up to the first edited one, which turns red.
+- **Navigation:** the highlight slides to the selected page in the sidebar and to Chat or Store.
+- **Feedback:** messages stack in the corner (errors in red) with a dismiss button. Home shows a placeholder layout while data loads.
 
 All of it turns off under the system's **reduce motion** setting, and the hover effects stay off on touch screens. The layout switches to a bottom tab bar below 860px.
 
