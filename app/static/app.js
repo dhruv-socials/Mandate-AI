@@ -330,7 +330,7 @@ function mcardHTML(m, { actions = true } = {}) {
   const c = m.constraints, b = m.budget;
   const total = Number(b.total_max), paid = Number(b.captured), pending = Math.max(Number(b.committed) - paid, 0);
   const active = b.status === "active";
-  return `<article class="mcard" aria-label="Your spending mandate">
+  return `<article class="mcard spotlight" aria-label="Your spending mandate">
     ${guilloche()}
     <div class="mcard-top">
       <div><p class="mcard-label">Spending mandate</p><p class="mcard-desc">${esc(m.description)}</p></div>
@@ -497,7 +497,7 @@ function renderSecurity() {
   const ids = state.config.identities;
   const events = state.data?.events || [];
   el.innerHTML = `<div class="sec-grid">
-    <section class="lab">
+    <section class="lab spotlight">${guilloche()}
       <div class="lab-head">
         <div><h2>Attack your own gateway</h2><p class="lab-sub">Fourteen attacks, each on a throwaway mandate in an isolated sandbox, so your real mandates, budget and audit log are never touched. An independent audit then re-checks every order. The number that matters is money moved outside a mandate.</p></div>
         <button class="btn btn-dark" id="btn-attacks">${state.attackRun?.done ? "Run again" : "Run attacks"}</button>
@@ -993,13 +993,13 @@ function bind() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden) closeDrawer(); });
   $("#scrim").addEventListener("click", closeDrawer);
 
-  // The mandate card's spotlight follows the mouse (the CSS only shows it on hover devices).
+  // Spotlight surfaces (.spotlight) light up under the mouse; the CSS only shows it on hover devices.
   let spot = 0;
   document.addEventListener("pointermove", (e) => {
     if (e.pointerType !== "mouse" || REDUCED || spot) return;
     spot = requestAnimationFrame(() => {
       spot = 0;
-      const card = e.target.closest?.(".mcard");
+      const card = e.target.closest?.(".spotlight");
       if (!card) return;
       const r = card.getBoundingClientRect();
       card.style.setProperty("--mx", `${e.clientX - r.left}px`);
