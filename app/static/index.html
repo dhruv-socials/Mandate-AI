@@ -44,7 +44,12 @@
       </header>
 
       <main id="content" tabindex="-1">
-        <section class="view" data-view="home" id="v-home"></section>
+        <section class="view" data-view="home" id="v-home">
+          <div class="home-grid skeleton" aria-busy="true" aria-label="Loading">
+            <div class="stack"><div class="sk sk-card"></div><div class="sk sk-ask"></div><div class="sk sk-list"></div></div>
+            <div class="stack"><div class="sk sk-side"></div><div class="sk sk-side"></div></div>
+          </div>
+        </section>
 
         <section class="view view-agent" data-view="agent" id="v-agent" hidden>
           <div class="agent-layout">
@@ -104,7 +109,7 @@
 
   <div class="scrim" id="scrim" hidden></div>
   <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden></div>
-  <div class="toast" id="toast" role="status" hidden></div>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <script src="/static/app.js" defer></script>
 </body>
 </html>

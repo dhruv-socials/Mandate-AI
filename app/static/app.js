@@ -147,13 +147,24 @@ async function api(path, opts = {}) {
   return data;
 }
 
-let toastTimer;
+// Toasts stack (at most three) and leave on their own; errors stay a little longer.
 function toast(msg, ok = true) {
-  const el = $("#toast");
-  el.innerHTML = `${ok ? icon("check") : ""}<span>${esc(msg)}</span>`;
-  el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), 4200);
+  const host = $("#toasts");
+  const life = ok ? 4200 : 6500;
+  const el = document.createElement("div");
+  el.className = `toast${ok ? "" : " is-error"}`;
+  el.style.setProperty("--life", `${life}ms`);
+  el.innerHTML = `${icon(ok ? "check" : "alert")}<span>${esc(msg)}</span>
+    <button class="toast-x" type="button" aria-label="Dismiss"><svg viewBox="0 0 24 24">${I.close}</svg></button><i class="toast-timer"></i>`;
+  host.appendChild(el);
+  while (host.children.length > 3) host.firstElementChild.remove();
+  const close = () => {
+    if (el.classList.contains("is-leaving")) return;
+    el.classList.add("is-leaving");
+    setTimeout(() => el.remove(), REDUCED ? 0 : 200);
+  };
+  $(".toast-x", el).addEventListener("click", close);
+  setTimeout(close, life);
 }
 
 // ------------------------------------------------------------------ product art (flat illustrations, no external images)
@@ -1049,7 +1060,20 @@ function bind() {
   window.addEventListener("resize", placePills, { passive: true });
   document.fonts?.ready.then(placePills); // item widths change once the web font arrives
   window.addEventListener("scroll", () => $(".appbar").classList.toggle("is-scrolled", window.scrollY > 4), { passive: true });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden) closeDrawer(); });
+  document.addEventListener("keydown", (e) => {
+    const drawer = $("#drawer");
+    if (drawer.hidden) return;
+    if (e.key === "Escape") return closeDrawer();
+    if (e.key !== "Tab") return;
+    // Keep keyboard focus inside the open drawer.
+    const items = $$("a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])", drawer)
+      .filter((x) => x.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (!drawer.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   $("#scrim").addEventListener("click", closeDrawer);
 
   // Spotlight surfaces (.spotlight) light up under the mouse; the CSS only shows it on hover devices.
@@ -1151,4 +1175,7 @@ async function init() {
   handleReturn();
 }
 
-init().catch((err) => toast(`Could not load: ${err.message}`, false));
+init().catch((err) => {
+  $("#v-home").innerHTML = `<section class="card"><div class="empty-state">${icon("alert")}<h3>Couldn't reach the gateway</h3><p>${esc(err.message)}. Reload the page to try again.</p></div></section>`;
+  toast(`Could not load: ${err.message}`, false);
+});

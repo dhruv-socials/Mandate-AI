@@ -602,12 +602,44 @@ main { padding: 8px 32px 48px; outline: none; }
 .toggle-chip input:focus-visible + span { outline: 3px solid #7C6FE0; outline-offset: 2px; }
 .never { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; color: var(--muted); }
 
-.toast {
+/* toasts stack (newest at the bottom, at most three) and drain a thin timer bar */
+.toasts {
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 40;
-  background: var(--ink); color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 14px;
-  box-shadow: 0 16px 40px -16px rgba(0,0,0,.5); max-width: min(92vw, 520px); display: flex; gap: 10px; align-items: center;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: min(92vw, 520px); pointer-events: none;
 }
-.toast svg { width: 18px; height: 18px; flex: none; fill: none; stroke: #7BE3B8; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.toast {
+  position: relative; overflow: hidden; pointer-events: auto;
+  background: var(--ink); color: #fff; padding: 11px 8px 11px 16px; border-radius: 12px; font-size: 14px;
+  box-shadow: 0 16px 40px -16px rgba(0,0,0,.5); display: flex; gap: 10px; align-items: center;
+  transition: opacity .2s, transform .2s;
+}
+.toast.is-error { box-shadow: inset 3px 0 0 #FF8F9B, 0 16px 40px -16px rgba(0,0,0,.5); }
+.toast > svg { width: 18px; height: 18px; flex: none; fill: none; stroke: #7BE3B8; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.toast.is-error > svg { stroke: #FF8F9B; }
+.toast-x { width: 28px; height: 28px; flex: none; border: 0; border-radius: 8px; background: transparent; color: rgba(255,255,255,.55); cursor: pointer; display: grid; place-items: center; }
+.toast-x:hover { background: rgba(255,255,255,.1); color: #fff; }
+.toast-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.toast-timer { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255,255,255,.3); transform-origin: left; animation: drain var(--life, 4.2s) linear forwards; }
+.toast.is-error .toast-timer { background: #FF8F9B; }
+.toast.is-leaving { opacity: 0; transform: translateY(6px); }
+@keyframes drain { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: no-preference) {
+  .toast { animation: rise .25s cubic-bezier(.2, .8, .2, 1); }
+  .scrim:not([hidden]) { animation: fade-in .25s ease-out; }
+  @keyframes fade-in { from { opacity: 0; } }
+}
+@media (prefers-reduced-motion: reduce) { .toast-timer { display: none; } .toast { transition: none; } }
+
+/* first load: grey shapes in the Home layout, with light running over them */
+.sk { position: relative; overflow: hidden; background: #E8E8F0; border-radius: var(--r-lg); }
+.sk-card { height: 330px; border-radius: var(--r-xl); background: #DCDAEC; }
+.sk-ask { height: 72px; }
+.sk-list { height: 230px; }
+.sk-side { height: 210px; }
+@media (prefers-reduced-motion: no-preference) {
+  .sk::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); animation: sk-sweep 1.4s ease-in-out infinite; }
+  @keyframes sk-sweep { to { transform: translateX(100%); } }
+}
 
 /* ------------------------------------------------------------------ mobile tab bar */
 .tabbar { display: none; }
@@ -658,7 +690,7 @@ main { padding: 8px 32px 48px; outline: none; }
     @keyframes sheetup { from { transform: translateY(40px); opacity: .5; } to { transform: none; opacity: 1; } }
   }
   .checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .toast { bottom: calc(var(--tabbar) + 16px); }
+  .toasts { bottom: calc(var(--tabbar) + 16px); }
   .chat-name { display: none; }
   .chat-sub { white-space: normal; font-size: 13.5px; }
   .composer textarea, .input, .ask input, .field input, .field textarea, .qty input { font-size: 16px; }
