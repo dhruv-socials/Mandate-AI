@@ -54,6 +54,19 @@ _NOT_CAPTURED = ("CREATED", "SAVED", "APPROVED", "PAYER_ACTION_REQUIRED", "VOIDE
 log = logging.getLogger(__name__)
 
 
+def verify_mandate_jws(token: str, user_did: str) -> tuple[dict[str, Any], str]:
+    """Verify an intent mandate: signed by the user, and naming that same key as its issuer.
+
+    The signature alone proves who signed; the issuer field is who the mandate claims to
+    be from. They must agree, or a mandate could be signed by one key while saying it
+    speaks for someone else.
+    """
+    payload, signer = verify_jws(token, expected_signer=user_did)
+    if not isinstance(payload, dict) or payload.get("issuer") != signer:
+        raise SignatureError("mandate issuer does not match its signer")
+    return payload, signer
+
+
 def _result(status: str, **kw: Any) -> dict:
     return {"status": status, **kw}
 
@@ -124,7 +137,7 @@ class MandateGateway:
         row = self.ledger.get_mandate(mandate_id)
         if not row:
             raise KeyError(mandate_id)
-        payload, _ = verify_jws(row["jws"], expected_signer=self.user.did)
+        payload, _ = verify_mandate_jws(row["jws"], self.user.did)
         return IntentMandate.model_validate(payload), row
 
     def budget(self, mandate_id: str) -> dict:
@@ -230,7 +243,8 @@ class MandateGateway:
                 self.ledger.append_event("purchase.idempotent_replay", {"payment_mandate_id": pm.id}, mandate_id, existing["paypal_order_id"])
                 return _result("duplicate", reasons=["This exact cart was already submitted; no new charge."], rules=["payment.idempotent"],
                                order_id=existing["paypal_order_id"], order_status=existing["status"], amount=existing["amount"])
-            if not self.ledger.use_nonce(req.nonce, conn):
+            # Scoped to the signing agent: one agent's nonce can't block another's request.
+            if not self.ledger.use_nonce(f"{agent_did}|{req.nonce}", conn):
                 decision = Decision("deny", ["Request nonce already used (replayed request)."], ["request.replay"])
             else:
                 committed = self.ledger.committed(mandate_id, conn)
@@ -589,7 +603,7 @@ class MandateGateway:
         if not order:
             raise KeyError(paypal_order_id)
         mandate = self.ledger.get_mandate(order["mandate_id"])
-        intent_payload, user_did = verify_jws(mandate["jws"], expected_signer=self.user.did)
+        intent_payload, user_did = verify_mandate_jws(mandate["jws"], self.user.did)
         cart_payload, merchant_did = verify_jws(order["cart_jws"], expected_signer=self.merchant.identity.did)
         req_payload, agent_did = verify_jws(order["request_jws"])
         return {

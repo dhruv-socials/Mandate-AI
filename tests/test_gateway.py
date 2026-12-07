@@ -7,8 +7,9 @@ import httpx
 import pytest
 
 from app import attacks
+from app.crypto import Identity, SignatureError
 from app.gateway import CAPTURE_IN_FLIGHT
-from app.models import Constraints
+from app.models import Constraints, PurchaseRequest, utcnow
 from tests.conftest import (ORDER_CAPTURED, ORDER_CREATED, answer, event_types, make_gateway, order_of, refused,
                             sandbox, timeout, use_saved_wallet)
 
@@ -67,6 +68,35 @@ def test_evidence_bundle_links_all_signatures(gw, mandate):
     assert ev["agent_request"]["signed_by"] == gw.agent.did
     assert ev["hash_links"]["payment_mandate_id_matches"]
     assert ev["audit_chain"]["valid"]
+
+
+def test_mandate_whose_issuer_is_not_its_signer_is_refused(gw, mandate):
+    """Signed by the user's key but claiming to come from someone else: not a valid mandate."""
+    r = gw.purchase(gw.sign_request(mandate, "gro-coffee-500g", 1))
+    claims = gw.load_intent(mandate)[0].model_dump(mode="json")
+    forged = gw.user.sign({**claims, "issuer": Identity.generate("someone-else").did})
+    gw.ledger._conn.execute("UPDATE mandates SET jws = ? WHERE id = ?", (forged, mandate))
+
+    denied = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    assert denied["status"] == "denied" and denied["rules"] == ["mandate.signature"]
+    with pytest.raises(SignatureError, match="issuer"):
+        gw.evidence(r["order_id"])
+
+
+def test_nonces_are_scoped_to_the_agent(gw, constraints):
+    """Two agents may pick the same nonce; one agent can't reuse its own."""
+    other = Identity.generate("agent-2")
+    mine = gw.create_mandate("Mine", constraints)["mandate_id"]
+    theirs = gw.create_mandate("Theirs", constraints, agent_did=other.did)["mandate_id"]
+
+    def request(agent, mandate_id, product_id):
+        req = PurchaseRequest(mandate_id=mandate_id, product_id=product_id, quantity=1, nonce="same-nonce", issued_at=utcnow())
+        return agent.sign(req.model_dump(mode="json"))
+
+    assert gw.purchase(request(gw.agent, mine, "gro-rice-5kg"))["status"] == "awaiting_approval"
+    assert gw.purchase(request(other, theirs, "gro-rice-5kg"))["status"] == "awaiting_approval"
+    replay = gw.purchase(request(gw.agent, mine, "gro-coffee-500g"))
+    assert replay["status"] == "denied" and replay["rules"] == ["request.replay"]
 
 
 def test_audit_chain_detects_tampering(gw, mandate):

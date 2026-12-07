@@ -6,16 +6,19 @@ breaks the chain and verify_chain() reports the first broken sequence number.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .crypto import canonical_json, sha256_hex
 from .models import utcnow
+
+log = logging.getLogger(__name__)
 
 
 def _ts(dt: datetime) -> str:
@@ -81,22 +84,64 @@ CREATE TABLE IF NOT EXISTS events (
 """
 
 
+def _add_vault_payment(conn: sqlite3.Connection) -> None:
+    """v1: orders.vault_payment, added after the first release."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(orders)")}
+    if "vault_payment" not in cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN vault_payment INTEGER")
+
+
+def _add_indexes(conn: sqlite3.Connection) -> None:
+    """v2: indexes for the common lookups, and one audit chain enforced by the database.
+
+    UNIQUE(prev_hash) means no two events can claim the same predecessor, so the chain
+    cannot fork even if a future writer forgets to lock. A database that already forked
+    (written by an older version from two processes) can't take the index; it still opens,
+    and Verify keeps reporting where the chain broke.
+    """
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_mandate_status ON orders(mandate_id, status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_mandate ON events(mandate_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_ref ON events(ref)")
+    forked = conn.execute("SELECT prev_hash FROM events GROUP BY prev_hash HAVING COUNT(*) > 1 LIMIT 1").fetchone()
+    if forked:
+        log.warning("Audit chain is forked (two events follow %s); skipping its unique index. Verify will report the break.", forked["prev_hash"][:12])
+    else:
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_events_prev_hash ON events(prev_hash)")
+
+
+# Run in order, once each. A database's PRAGMA user_version is the number it has had.
+# Append new steps at the end; never edit or reorder one that has shipped.
+MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_add_vault_payment, _add_indexes]
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
 class Ledger:
     def __init__(self, db_path: Path | str):
         self.db_path = str(db_path)
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None)
+        # The web server and the MCP server open the same file; wait for each other's writes.
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None, timeout=30)
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.RLock()
+        if self.db_path != ":memory:":
+            # Readers don't block the writer (and vice versa) across processes.
+            self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
         self._migrate()
 
     def _migrate(self) -> None:
-        """Bring databases created by older versions up to the current schema."""
-        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(orders)")}
-        if "vault_payment" not in cols:
-            self._conn.execute("ALTER TABLE orders ADD COLUMN vault_payment INTEGER")
+        """Bring databases created by older versions up to the current schema.
+
+        Each step runs in its own write transaction and re-reads the version inside it,
+        so two processes starting at once apply every step exactly once.
+        """
+        for version, step in enumerate(MIGRATIONS, start=1):
+            with self.transaction() as conn:
+                if conn.execute("PRAGMA user_version").fetchone()[0] >= version:
+                    continue
+                step(conn)
+                conn.execute(f"PRAGMA user_version = {version}")
 
     # ---- transactions -------------------------------------------------
     @contextmanager
@@ -113,16 +158,33 @@ class Ledger:
 
     # ---- audit log ----------------------------------------------------
     def append_event(self, type_: str, payload: dict[str, Any], mandate_id: str | None = None, ref: str | None = None) -> dict:
+        """Add an event after the current head of the chain.
+
+        Reading the head and inserting must be one write transaction: the lock only covers
+        this process, and another process writing the same file could otherwise read the
+        same head and fork the chain. Inside an open transaction() the event joins it and
+        commits or rolls back with it.
+        """
         with self._lock:
-            row = self._conn.execute("SELECT hash FROM events ORDER BY seq DESC LIMIT 1").fetchone()
-            prev = row["hash"] if row else GENESIS
-            ts = utcnow().isoformat()
-            body = canonical_json(payload)
-            digest = sha256_hex(canonical_json({"ts": ts, "type": type_, "mandate_id": mandate_id, "ref": ref, "payload": body, "prev": prev}))
-            cur = self._conn.execute(
-                "INSERT INTO events (ts, type, mandate_id, ref, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?)",
-                (ts, type_, mandate_id, ref, body, prev, digest),
-            )
+            own = not self._conn.in_transaction
+            if own:
+                self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute("SELECT hash FROM events ORDER BY seq DESC LIMIT 1").fetchone()
+                prev = row["hash"] if row else GENESIS
+                ts = utcnow().isoformat()
+                body = canonical_json(payload)
+                digest = sha256_hex(canonical_json({"ts": ts, "type": type_, "mandate_id": mandate_id, "ref": ref, "payload": body, "prev": prev}))
+                cur = self._conn.execute(
+                    "INSERT INTO events (ts, type, mandate_id, ref, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?)",
+                    (ts, type_, mandate_id, ref, body, prev, digest),
+                )
+                if own:
+                    self._conn.execute("COMMIT")
+            except BaseException:
+                if own and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
             return {"seq": cur.lastrowid, "ts": ts, "type": type_, "hash": digest}
 
     def events(self, mandate_id: str | None = None, ref: str | None = None, limit: int = 200) -> list[dict]:

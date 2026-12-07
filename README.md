@@ -68,15 +68,15 @@ flowchart LR
 
 For every purchase the gateway:
 
-1. Verifies the agent's signature, freshness and nonce.
-2. Verifies the user's mandate is genuine, active and delegated to *this* agent.
+1. Verifies the agent's signature, freshness and nonce. Nonces are tracked per agent.
+2. Verifies the user's mandate is genuine (signed by the user, who is also named as its issuer), active and delegated to *this* agent.
 3. Gets a merchant-signed cart and verifies it.
 4. Evaluates the policy and reserves budget in one serialised transaction, so parallel requests cannot race past the budget.
 5. Calls PayPal:
    - **Within limits:** creates a PayPal order. With a saved PayPal wallet (`VAULT_ENABLED=true`) it captures immediately, with no redirect.
    - **Above the step-up threshold:** the saved wallet is never used. The user must approve on PayPal.
    - **Outside the mandate:** nothing reaches PayPal. The agent gets machine-readable reasons and can re-plan.
-6. Appends every step to a hash-chained audit log. Any payment exports a dispute evidence bundle containing all three signed records, the policy decision and the PayPal ids, verifiable offline.
+6. Appends every step to a hash-chained audit log. The web app and the MCP server can write to it at the same time without forking the chain. Any payment exports a dispute evidence bundle containing all three signed records, the policy decision and the PayPal ids, verifiable offline.
 
 **When things go wrong**, reserved budget is released only when no money can have moved:
 
