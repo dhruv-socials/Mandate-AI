@@ -496,6 +496,10 @@ function renderSecurity() {
   const chain = state.data?.chain || {};
   const ids = state.config.identities;
   const events = state.data?.events || [];
+  // Marks from the last Verify, dropped if the chain has since been found broken.
+  const checked = state.chainChecked && (chain.valid || !state.chainChecked.valid) ? state.chainChecked : null;
+  const mark = (seq) => !checked ? "" : checked.valid ? (seq <= checked.upTo ? "ev-ok" : "")
+    : seq < checked.broken ? "ev-ok" : seq === checked.broken ? "ev-bad" : "";
   el.innerHTML = `<div class="sec-grid">
     <section class="lab spotlight">${guilloche()}
       <div class="lab-head">
@@ -511,7 +515,7 @@ function renderSecurity() {
           <div style="flex:1"><b style="color:var(--ink)">${chain.valid ? "Audit log intact" : `Audit log broken at #${chain.broken_at_seq}`}</b>
             <p class="muted" style="font-size:13px">${chain.events || 0} hash-chained events. Editing any row breaks the chain.</p></div>
           <button class="btn btn-ghost btn-sm" id="btn-verify">Verify</button></div>
-        <ol class="events">${events.slice(0, 30).map((e) => `<li><span class="ev-seq">#${e.seq}</span>
+        <ol class="events">${events.slice(0, 30).map((e) => `<li class="${mark(e.seq)}" data-seq="${e.seq}"><span class="ev-seq">#${e.seq}</span>
           <div style="min-width:0"><span class="ev-type">${esc(EVENT_NAMES[e.type] || e.type)}</span><span class="ev-hash">${e.hash.slice(0, 20)}… ← ${e.prev_hash.slice(0, 10)}…</span></div>
           <span class="ev-time">${timeOf(e.ts)}</span></li>`).join("")}</ol>
       </section>
@@ -557,11 +561,14 @@ function renderAttackList() {
   const list = $("#attack-list");
   if (!list || !state.attacks) return;
   const run = state.attackRun;
-  list.innerHTML = state.attacks.map((a) => {
+  const enter = state.attackEnter;
+  state.attackEnter = false;
+  list.innerHTML = state.attacks.map((a, i) => {
     const r = run?.results[a.id];
-    const mark = r ? (r.blocked ? `<span class="a-mark ok">✓</span>` : `<span class="a-mark bad">✗</span>`)
+    const pop = run?.justDone === a.id ? " pop" : "";
+    const mark = r ? (r.blocked ? `<span class="a-mark ok${pop}">✓</span>` : `<span class="a-mark bad${pop}">✗</span>`)
       : run?.current === a.id ? `<span class="a-mark run"></span>` : `<span class="a-mark">·</span>`;
-    return `<li>${mark}<div><p class="a-name">${esc(a.name)}</p><p class="a-sub">${esc(a.owasp)} · ${esc(a.description)}</p></div>
+    return `<li${enter ? ` class="enter" style="--i:${i}"` : ""}>${mark}<div><p class="a-name">${esc(a.name)}</p><p class="a-sub">${esc(a.owasp)} · ${esc(a.description)}</p></div>
       <span class="a-out">${r ? `${esc(r.outcome)}<br>${esc((r.rules || [])[0] || "")}` : ""}</span></li>`;
   }).join("");
   const score = $("#attack-score");
@@ -570,27 +577,35 @@ function renderAttackList() {
   const outside = Object.values(run.results).reduce((s, r) => s + Number(r.money_outside_mandate), 0);
   const blocked = Object.values(run.results).filter((r) => r.blocked).length;
   score.innerHTML = `<div class="score"><b class="${outside > 0 ? "is-bad" : ""}">${money(outside)}</b>
-      <span>moved outside a mandate · ${blocked} of ${n} attacks stopped${run.done ? "" : ` · running ${n + 1} of ${total}`}</span></div>
-    <div class="progress"><span style="width:${(n / total) * 100}%"></span></div>`;
+      <span>moved outside a mandate · <span data-count="attacks-stopped" data-to="${blocked}" data-fmt="int">${blocked}</span> of ${n} attacks stopped${run.done || n === total ? "" : ` · running ${n + 1} of ${total}`}</span></div>
+    <div class="progress"><span data-w="attacks-progress" style="width:${(n / total) * 100}%"></span></div>`;
+  animateFigures(score);
 }
 
 async function runAttacks() {
   if (state.attackRun && !state.attackRun.done) return;
   if (!state.attacks) state.attacks = (await api("/api/attacks")).attacks;
-  state.attackRun = { results: {}, current: null, done: false };
+  state.attackRun = { results: {}, current: null, justDone: null, done: false };
+  shownFigure.delete("attacks-stopped"); // a new run counts from zero
+  shownWidth.delete("attacks-progress");
   const btn = $("#btn-attacks");
   if (btn) { btn.disabled = true; btn.textContent = "Attacking…"; }
-  for (const a of state.attacks) {
-    state.attackRun.current = a.id;
-    renderAttackList();
+  // One render per attack (its result plus the next one's spinner), so a finished row's
+  // pop isn't cut short by a re-render.
+  state.attackRun.current = state.attacks[0]?.id;
+  renderAttackList();
+  for (const [i, a] of state.attacks.entries()) {
     try {
       state.attackRun.results[a.id] = await api(`/api/attacks/${a.id}`, { method: "POST" });
     } catch (err) {
       state.attackRun.results[a.id] = { blocked: false, outcome: "error", rules: [err.message], money_outside_mandate: "0" };
     }
-    await sleep(140);
+    state.attackRun.justDone = a.id; // only this row's mark pops
+    state.attackRun.current = state.attacks[i + 1]?.id ?? null;
+    renderAttackList();
+    state.attackRun.justDone = null;
+    await sleep(220);
   }
-  state.attackRun.current = null;
   state.attackRun.done = true;
   await refresh();
   if (state.view === "security") renderSecurity();
@@ -785,6 +800,29 @@ async function storeBuy(li) {
   }
 }
 
+// Replays the server's verdict down the visible log, oldest first: rows tick green up to the
+// first broken event, which turns red. Nothing is marked before the server has answered.
+async function verifyChain(btn) {
+  btn.disabled = true;
+  try {
+    const r = await api("/api/ledger/verify");
+    for (const li of $$("#v-security .events li").reverse()) {
+      const seq = Number(li.dataset.seq);
+      if (!r.valid && seq >= r.broken_at_seq) {
+        if (seq === r.broken_at_seq) li.classList.add("ev-bad", "ev-tick");
+        break;
+      }
+      li.classList.add("ev-ok", "ev-tick");
+      if (!REDUCED) await sleep(25);
+    }
+    state.chainChecked = { valid: r.valid, broken: r.broken_at_seq, upTo: state.data?.events?.[0]?.seq || 0 };
+    toast(r.valid ? `Verified: ${r.events} events, chain intact.` : `Broken at event #${r.broken_at_seq}.`, r.valid);
+  } finally {
+    btn.disabled = false;
+  }
+  return refresh();
+}
+
 // ------------------------------------------------------------------ drawer
 let lastFocus = null;
 function openDrawer(title, body, foot = "") {
@@ -956,6 +994,7 @@ function route() {
   renderNav();
   renderView();
   if (changed && v !== "agent") window.scrollTo(0, 0);
+  if (v === "security" && changed) state.attackEnter = true;
   if (v === "security" && !state.attacks) api("/api/attacks").then((r) => { state.attacks = r.attacks; renderAttackList(); });
 }
 
@@ -1046,11 +1085,7 @@ function bind() {
       return;
     }
     if (t.id === "btn-attacks") return runAttacks();
-    if (t.id === "btn-verify") {
-      const r = await api("/api/ledger/verify");
-      toast(r.valid ? `Verified: ${r.events} events, chain intact.` : `Broken at event #${r.broken_at_seq}.`, r.valid);
-      return refresh();
-    }
+    if (t.id === "btn-verify") return verifyChain(t);
   });
 
   document.addEventListener("submit", (e) => {

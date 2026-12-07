@@ -512,6 +512,21 @@ main { padding: 8px 32px 48px; outline: none; }
 .ev-type { font-weight: 600; }
 .ev-hash { display: block; font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ev-time { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.events li.ev-ok .ev-seq { color: var(--ok); font-weight: 600; }
+.events li.ev-ok .ev-seq::after { content: " ✓"; }
+.events li.ev-bad { background: var(--stop-soft); }
+.events li.ev-bad .ev-seq { color: var(--stop); font-weight: 700; }
+.events li.ev-bad .ev-seq::after { content: " ✗"; }
+@media (prefers-reduced-motion: no-preference) {
+  .events li.ev-tick { animation: tick .6s ease-out; }
+  .events li.ev-bad.ev-tick { animation: tick-bad .6s ease-out, shake .4s ease .1s; }
+  @keyframes tick { from { background: var(--ok-soft); } }
+  @keyframes tick-bad { from { background: #F6C5CC; } }
+  /* attack lab: rows rise in one after another; a finished attack's mark pops */
+  .attacks li.enter { animation: rise .35s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i) * 35ms); }
+  .a-mark.pop { animation: pop-mark .35s cubic-bezier(.2, 1.6, .4, 1); }
+  @keyframes pop-mark { from { transform: scale(.3); opacity: 0; } }
+}
 
 /* ------------------------------------------------------------------ drawer, toast */
 .scrim { position: fixed; inset: 0; background: rgba(23, 22, 42, .38); z-index: 30; }
