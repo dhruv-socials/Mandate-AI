@@ -90,17 +90,19 @@ function stars(r) {
 // ------------------------------------------------------------------ motion: figures count up, meters grow
 // Figures are rendered with their final value; this only animates the way there. Each one
 // starts from the value last on screen under the same key (even mid-animation), so a
-// refresh continues from there instead of restarting at zero.
+// refresh continues from there instead of restarting at zero. Meters carry a fraction in
+// --w and are drawn with clip-path, so growing one never re-lays out the page.
 const shownFigure = new Map();
 const shownWidth = new Map();
 const FORMAT = { money: (v) => money(v), int: (v) => String(Math.round(v)) };
 const easeOut = (t) => 1 - (1 - t) ** 3;
+const frac = (part, whole) => (whole > 0 ? Math.min(1, Math.max(0, part / whole)) : 0).toFixed(4);
 
 function countUp(el, key, from, to, fmt) {
   const start = performance.now();
   const tick = (now) => {
     if (!el.isConnected) return; // re-rendered: the new element carries on from shownFigure
-    const t = Math.min(1, Math.max(0, (now - start) / 700));
+    const t = Math.min(1, Math.max(0, (now - start) / 480));
     const v = from + (to - from) * easeOut(t);
     shownFigure.set(key, v);
     el.textContent = fmt(v);
@@ -119,16 +121,16 @@ function animateFigures(root) {
     countUp(el, key, from, to, FORMAT[el.dataset.fmt] || FORMAT.money);
   });
   $$("[data-w]", root).forEach((el) => {
-    const key = el.dataset.w, to = el.style.width;
-    const from = shownWidth.has(key) ? shownWidth.get(key) : "0%";
+    const key = el.dataset.w, to = el.style.getPropertyValue("--w");
+    const from = shownWidth.has(key) ? shownWidth.get(key) : "0";
     if (REDUCED || from === to) return shownWidth.set(key, to);
     shownWidth.set(key, from); // until the bar actually gets there
     el.addEventListener("transitionend", () => shownWidth.set(key, to), { once: true });
     el.style.transition = "none";
-    el.style.width = from;
-    el.getBoundingClientRect(); // commit the start width so the CSS transition runs
+    el.style.setProperty("--w", from);
+    el.getBoundingClientRect(); // commit the start so the CSS transition runs
     el.style.transition = "";
-    el.style.width = to;
+    el.style.setProperty("--w", to);
   });
 }
 
@@ -147,8 +149,7 @@ async function api(path, opts = {}) {
   return data;
 }
 
-// Toasts stack (at most three) and leave on their own; errors stay a little longer.
-// Toasts stack newest-last, at most three. Their timers pause while the pointer is on the
+// Toasts stack newest-last, at most three; errors stay a little longer. Their timers pause while the pointer is on the
 // stack or the tab is in the background, so nothing expires unread. The other toasts
 // glide (FLIP, transforms only) when one arrives or leaves instead of jumping.
 const toastHold = { hover: false, held: false };
@@ -383,8 +384,8 @@ function mcardHTML(m, { actions = true } = {}) {
     </div>
     <div class="mcard-amount"><strong data-count="card-left:${esc(m.id)}" data-to="${Number(b.remaining)}">${money(b.remaining)}</strong><span>left of ${money(total)}</span></div>
     <div class="meter" role="img" aria-label="${money(b.committed)} of ${money(total)} used">
-      <span class="m-paid" data-w="card-paid:${esc(m.id)}" style="width:${Math.min(100, (paid / total) * 100)}%"></span>
-      <span class="m-pending" data-w="card-pending:${esc(m.id)}" style="width:${Math.min(100, (pending / total) * 100)}%"></span>
+      <span class="m-pending" data-w="card-pending:${esc(m.id)}" style="--w:${frac(paid + pending, total)}"></span>
+      <span class="m-paid" data-w="card-paid:${esc(m.id)}" style="--w:${frac(paid, total)}"></span>
     </div>
     <div class="meter-legend">
       <span><i class="dot-paid"></i>Paid <b data-count="card-paid:${esc(m.id)}" data-to="${paid}">${money(paid)}</b></span>
@@ -623,7 +624,7 @@ function renderAttackList() {
   const blocked = Object.values(run.results).filter((r) => r.blocked).length;
   score.innerHTML = `<div class="score"><b class="${outside > 0 ? "is-bad" : ""}">${money(outside)}</b>
       <span>moved outside a mandate · <span data-count="attacks-stopped" data-to="${blocked}" data-fmt="int">${blocked}</span> of ${n} attacks stopped${run.done || n === total ? "" : ` · running ${n + 1} of ${total}`}</span></div>
-    <div class="progress"><span data-w="attacks-progress" style="width:${(n / total) * 100}%"></span></div>`;
+    <div class="progress"><span data-w="attacks-progress" style="--w:${frac(n, total)}"></span></div>`;
   animateFigures(score);
 }
 
@@ -670,7 +671,7 @@ function renderAgentChrome() {
   const b = m.budget, c = m.constraints, total = Number(b.total_max), paid = Number(b.captured), pending = Math.max(Number(b.committed) - paid, 0);
   rail.innerHTML = `<section class="card rail-card">
       <h3>Left to spend</h3><p class="rail-amount"><span class="rail-figure" data-count="rail-left:${esc(m.id)}" data-to="${Number(b.remaining)}">${money(b.remaining)}</span> <span>of ${money(total)}</span></p>
-      <div class="rail-meter"><span class="m-paid" data-w="rail-paid:${esc(m.id)}" style="width:${(paid / total) * 100}%"></span><span class="m-pending" data-w="rail-pending:${esc(m.id)}" style="width:${(pending / total) * 100}%"></span></div>
+      <div class="rail-meter"><span class="m-pending" data-w="rail-pending:${esc(m.id)}" style="--w:${frac(paid + pending, total)}"></span><span class="m-paid" data-w="rail-paid:${esc(m.id)}" style="--w:${frac(paid, total)}"></span></div>
       <dl class="rail-list">
         <div><dt>Per purchase</dt><dd>${money(c.per_txn_max)}</dd></div>
         <div><dt>Approve above</dt><dd>${money(c.step_up_above)}</dd></div>

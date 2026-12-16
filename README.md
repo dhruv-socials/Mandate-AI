@@ -147,15 +147,27 @@ The interface is plain HTML, CSS and JavaScript in [app/static/](app/static/), s
 | **Mandates** | Create, switch between and revoke mandates. |
 | **Security** | Run the attack suite against the live gateway and verify the hash-chained audit log. |
 
-Motion is used to make changes visible:
-- **Budget figures:** they count to their new values and the meters grow from where they were.
-- **Signed panels:** the mandate card and the Security page's attack lab share an engraved guilloche print, and a soft light follows the mouse across them.
-- **Agent chat:** a shimmering line shows while the agent works, and the message box takes Enter to send and Shift+Enter for a new line.
-- **Security page:** attacks tick off one by one as they run. **Verify** replays the server's check down the audit log: events turn green up to the first edited one, which turns red.
-- **Navigation:** the highlight slides to the selected page in the sidebar and to Chat or Store.
-- **Feedback:** messages stack in the corner (errors in red) with a dismiss button. Home shows a placeholder layout while data loads.
+The styles share a set of tokens at the top of [app.css](app/static/app.css):
+- **Type:** one scale from 12px to 52px.
+- **Space:** a 4px grid.
+- **Radius:** a radius per level, from control to card.
+- **Motion:** three easing curves and a handful of durations.
 
-All of it turns off under the system's **reduce motion** setting, and the hover effects stay off on touch screens. The layout switches to a bottom tab bar below 860px.
+Text colours meet 4.5:1 contrast. The mandate card is the one loud element; the rest of the interface stays quiet.
+
+Motion is used to make changes visible, and the gateway's verdict is the one place it is allowed to be expressive:
+- **The verdict:** when the agent asks to buy something, the decision card rises in. Its four checks then fill in the order the gateway runs them. A failed check shakes once, and a blocked purchase's mark lands like a stamp.
+- **Budget figures:** figures count to their new values, and the meters grow from where they were. Meters are clipped rather than resized, so the page never re-lays out.
+- **Presses:** buttons, chips and tabs scale down slightly while pressed, and full-width rows darken. Hover effects are for mouse pointers only, so a tap never leaves a button stuck in its hover colour.
+- **Drawer:** it slides in from the side, or up from the bottom as a sheet on phones. It leaves faster than it arrives, and opening it again mid-close reverses the motion instead of restarting it. Escape closes it, and focus returns to what opened it.
+- **Messages:** confirmations and errors stack at the bottom, at most three, and the others glide into place as one arrives or leaves. Each one's timer pauses while the pointer is on the stack or the tab is in the background.
+- **Signed panels:** the mandate card and the Security page's attack lab share an engraved guilloche print, and a soft light follows the mouse across them.
+- **Security page:** attacks tick off one by one as they run. **Verify** replays the server's check down the audit log: events turn green up to the first edited one, which turns red.
+- **Navigation:** the highlight slides to the selected page in the sidebar, and to Chat or Store.
+- **Agent chat:** a shimmering line shows while the agent works. The message box takes Enter to send and Shift+Enter for a new line.
+- **Loading:** Home shows a placeholder layout while data loads.
+
+Under the system's **reduce motion** setting nothing slides, scales or shakes; changes fade instead, so they are still noticed. The layout switches to a bottom tab bar below 860px.
 
 ## Run against the PayPal sandbox
 
