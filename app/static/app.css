@@ -70,6 +70,7 @@
   --dur-move: 260ms;
   --dur-enter: 280ms;
   --dur-exit: 200ms;
+  --dur-sheet: 360ms;
 
   --sidebar: 236px;
   --appbar: 68px;
@@ -637,15 +638,24 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
 }
 
 /* ------------------------------------------------------------------ drawer, toast */
-.scrim { position: fixed; inset: 0; background: rgba(23, 22, 42, .38); z-index: 30; }
+/* The drawer and its scrim are driven by data-state (open / closing) with transitions,
+   so a close can be reversed half-way. It leaves faster than it arrives. */
+.scrim {
+  position: fixed; inset: 0; background: rgba(23, 22, 42, .38); z-index: 30;
+  opacity: 0; transition: opacity var(--dur-exit) ease;
+}
+.scrim[data-state="open"] { opacity: 1; transition-duration: var(--dur-enter); }
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100%); z-index: 31;
   background: var(--surface); box-shadow: -20px 0 50px -20px rgba(23,22,42,.35);
   display: flex; flex-direction: column;
+  transform: translateX(calc(100% + 48px)); transition: transform var(--dur-exit) var(--ease-drawer);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .drawer:not([hidden]) { animation: slidein .28s cubic-bezier(.2, .8, .2, 1); }
-  @keyframes slidein { from { transform: translateX(30px); opacity: .4; } to { transform: none; opacity: 1; } }
+.drawer[data-state="open"] { transform: none; transition-duration: var(--dur-sheet); }
+:is(.drawer, .scrim)[data-state="closing"] { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .drawer { transform: none; opacity: 0; transition: opacity 160ms ease; }
+  .drawer[data-state="open"] { opacity: 1; }
 }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-4) var(--s-5); border-bottom: 1px solid var(--line); }
 .drawer-head h2 { font-size: var(--fs-lg); }
@@ -711,11 +721,14 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 40;
   display: flex; flex-direction: column; align-items: center; gap: var(--s-2); width: max-content; max-width: min(92vw, 520px); pointer-events: none;
 }
+/* once a toast is up, the gaps between toasts count as hovering the stack, so the
+   timers don't restart while the pointer crosses from one toast to the next */
+.toasts:has(.toast:not(.is-leaving)) { pointer-events: auto; }
 .toast {
   position: relative; overflow: hidden; pointer-events: auto;
   background: var(--ink); color: #fff; padding: var(--s-3) var(--s-2) var(--s-3) var(--s-4); border-radius: var(--r); font-size: var(--fs-md);
   box-shadow: 0 16px 40px -16px rgba(0,0,0,.5); display: flex; gap: var(--s-3); align-items: center;
-  transition: opacity .2s, transform .2s;
+  transition: opacity var(--dur-enter) var(--ease-out), transform var(--dur-enter) var(--ease-out);
 }
 .toast > svg { width: 18px; height: 18px; flex: none; fill: none; stroke: #7BE3B8; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .toast.is-error > svg { stroke: #FF8F9B; }
@@ -724,14 +737,16 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
 .toast-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 .toast-timer { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255,255,255,.3); transform-origin: left; animation: drain var(--life, 4.2s) linear forwards; }
 .toast.is-error .toast-timer { background: #FF8F9B; }
-.toast.is-leaving { opacity: 0; transform: translateY(6px); }
+.toasts.is-paused .toast-timer { animation-play-state: paused; }
 @keyframes drain { to { transform: scaleX(0); } }
-@media (prefers-reduced-motion: no-preference) {
-  .toast { animation: rise .25s cubic-bezier(.2, .8, .2, 1); }
-  .scrim:not([hidden]) { animation: fade-in .25s ease-out; }
-  @keyframes fade-in { from { opacity: 0; } }
+/* a toast rises in and sinks back out the same way; the exit is quicker */
+@starting-style { .toast { opacity: 0; transform: translateY(10px) scale(.97); } }
+.toast.is-leaving { opacity: 0; transform: translateY(10px) scale(.97); transition-duration: var(--dur-exit); pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .toast-timer { display: none; }
+  .toast, .toast.is-leaving { transform: none !important; transition: opacity var(--dur-fast) ease; }
+  @starting-style { .toast { transform: none; } }
 }
-@media (prefers-reduced-motion: reduce) { .toast-timer { display: none; } .toast { transition: none; } }
 
 /* first load: grey shapes in the Home layout, with light running over them */
 .sk { position: relative; overflow: hidden; background: #E8E8F0; border-radius: var(--r-lg); }
@@ -787,11 +802,10 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
   .onboard h2 { font-size: var(--fs-2xl); }
   .row { padding: var(--s-3) var(--s-4); }
   .grid-2 { grid-template-columns: 1fr; }
-  .drawer { top: auto; width: 100%; height: 90dvh; border-radius: 20px 20px 0 0; }
-  @media (prefers-reduced-motion: no-preference) {
-    .drawer:not([hidden]) { animation: sheetup .3s cubic-bezier(.2, .8, .2, 1); }
-    @keyframes sheetup { from { transform: translateY(40px); opacity: .5; } to { transform: none; opacity: 1; } }
-  }
+  /* on phones the drawer is a bottom sheet */
+  .drawer { top: auto; width: 100%; height: 90dvh; border-radius: var(--r-xl) var(--r-xl) 0 0; transform: translateY(calc(100% + 48px)); }
+  .drawer[data-state="open"] { transform: none; }
+  @media (prefers-reduced-motion: reduce) { .drawer { transform: none; } }
   .checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .toasts { bottom: calc(var(--tabbar) + 16px); }
   .chat-name { display: none; }

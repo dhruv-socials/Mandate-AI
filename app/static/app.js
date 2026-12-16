@@ -148,23 +148,57 @@ async function api(path, opts = {}) {
 }
 
 // Toasts stack (at most three) and leave on their own; errors stay a little longer.
+// Toasts stack newest-last, at most three. Their timers pause while the pointer is on the
+// stack or the tab is in the background, so nothing expires unread. The other toasts
+// glide (FLIP, transforms only) when one arrives or leaves instead of jumping.
+const toastHold = { hover: false, held: false };
+function flip(host, mutate) {
+  const kids = [...host.children].filter((x) => !x.classList.contains("is-leaving"));
+  const before = new Map(kids.map((x) => [x, x.getBoundingClientRect().top]));
+  mutate();
+  if (REDUCED) return;
+  for (const x of kids) {
+    if (!x.isConnected) continue;
+    const dy = before.get(x) - x.getBoundingClientRect().top;
+    if (!dy) continue;
+    x.style.transition = "none";
+    x.style.transform = `translateY(${dy}px)`;
+    x.getBoundingClientRect();
+    x.style.transition = x.style.transform = "";
+  }
+}
+function syncToastHold() {
+  const held = toastHold.hover || document.hidden;
+  if (held === toastHold.held) return;
+  toastHold.held = held;
+  const host = $("#toasts");
+  host.classList.toggle("is-paused", held);
+  for (const el of host.children) el._toast?.[held ? "hold" : "run"]();
+}
 function toast(msg, ok = true) {
   const host = $("#toasts");
-  const life = ok ? 4200 : 6500;
   const el = document.createElement("div");
+  let remaining = ok ? 4200 : 6500, started = 0, timer = 0;
   el.className = `toast${ok ? "" : " is-error"}`;
-  el.style.setProperty("--life", `${life}ms`);
+  el.style.setProperty("--life", `${remaining}ms`);
   el.innerHTML = `${icon(ok ? "check" : "alert")}<span>${esc(msg)}</span>
     <button class="toast-x" type="button" aria-label="Dismiss"><svg viewBox="0 0 24 24">${I.close}</svg></button><i class="toast-timer"></i>`;
-  host.appendChild(el);
-  while (host.children.length > 3) host.firstElementChild.remove();
   const close = () => {
     if (el.classList.contains("is-leaving")) return;
+    clearTimeout(timer);
     el.classList.add("is-leaving");
-    setTimeout(() => el.remove(), REDUCED ? 0 : 200);
+    setTimeout(() => flip(host, () => el.remove()), REDUCED ? 180 : 210);
+  };
+  el._toast = {
+    close,
+    run() { if (el.classList.contains("is-leaving")) return; started = performance.now(); timer = setTimeout(close, remaining); },
+    hold() { clearTimeout(timer); remaining -= performance.now() - started; },
   };
   $(".toast-x", el).addEventListener("click", close);
-  setTimeout(close, life);
+  flip(host, () => host.appendChild(el));
+  const live = [...host.children].filter((x) => !x.classList.contains("is-leaving"));
+  live.slice(0, Math.max(0, live.length - 3)).forEach((x) => x._toast.close());
+  if (!toastHold.held) el._toast.run();
 }
 
 // ------------------------------------------------------------------ product art (flat illustrations, no external images)
@@ -836,19 +870,33 @@ async function verifyChain(btn) {
 
 // ------------------------------------------------------------------ drawer
 let lastFocus = null;
+// The drawer stays mounted until its exit has played. Opening it again mid-close just
+// flips the state back, and the transition turns around from wherever it is.
+let drawerTimer = 0;
+const drawerOpen = () => { const d = $("#drawer"); return !d.hidden && d.dataset.state !== "closing"; };
 function openDrawer(title, body, foot = "") {
   lastFocus = document.activeElement;
-  const d = $("#drawer");
+  const d = $("#drawer"), scrim = $("#scrim");
+  clearTimeout(drawerTimer);
   d.innerHTML = `<div class="drawer-head"><h2 id="drawer-title">${esc(title)}</h2><button class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24">${I.close}</svg></button></div>
     <div class="drawer-body">${body}</div>${foot ? `<div class="drawer-foot">${foot}</div>` : ""}`;
-  d.hidden = false;
-  $("#scrim").hidden = false;
-  $(".close", d).focus();
+  if (d.hidden) {
+    d.hidden = scrim.hidden = false;
+    d.dataset.state = scrim.dataset.state = "";
+    d.getBoundingClientRect(); // start from the closed position
+  }
+  d.dataset.state = scrim.dataset.state = "open";
+  $(".close", d).focus({ preventScroll: true });
 }
 function closeDrawer() {
-  $("#drawer").hidden = true;
-  $("#scrim").hidden = true;
-  lastFocus?.focus?.();
+  const d = $("#drawer"), scrim = $("#scrim");
+  if (!drawerOpen()) return;
+  d.dataset.state = scrim.dataset.state = "closing";
+  lastFocus?.focus?.({ preventScroll: true }); // focus comes back at once; the exit is only visual
+  drawerTimer = setTimeout(() => {
+    d.hidden = scrim.hidden = true;
+    d.dataset.state = scrim.dataset.state = "";
+  }, REDUCED ? 170 : 220);
 }
 
 async function openOrder(orderId) {
@@ -1062,7 +1110,7 @@ function bind() {
   window.addEventListener("scroll", () => $(".appbar").classList.toggle("is-scrolled", window.scrollY > 4), { passive: true });
   document.addEventListener("keydown", (e) => {
     const drawer = $("#drawer");
-    if (drawer.hidden) return;
+    if (!drawerOpen()) return;
     if (e.key === "Escape") return closeDrawer();
     if (e.key !== "Tab") return;
     // Keep keyboard focus inside the open drawer.
@@ -1075,6 +1123,10 @@ function bind() {
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
   $("#scrim").addEventListener("click", closeDrawer);
+  const stack = $("#toasts");
+  stack.addEventListener("pointerenter", () => { toastHold.hover = true; syncToastHold(); });
+  stack.addEventListener("pointerleave", () => { toastHold.hover = false; syncToastHold(); });
+  document.addEventListener("visibilitychange", syncToastHold);
 
   // Spotlight surfaces (.spotlight) light up under the mouse; the CSS only shows it on hover devices.
   let spot = 0;
