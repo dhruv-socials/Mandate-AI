@@ -156,11 +156,23 @@ def _add_tenancy(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_mandates_agent ON mandates(agent_did)")
 
 
+def _add_server_keys(conn: sqlite3.Connection) -> None:
+    """v4: the server's own signing keys, sealed with AES-256-GCM (see app/keystore.py)."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS server_keys (
+        name TEXT PRIMARY KEY,       -- 'user' (the demo user), 'agent' (built-in), 'merchant'
+        did TEXT NOT NULL UNIQUE,
+        kek_id TEXT NOT NULL,        -- which key-encryption key sealed it
+        nonce BLOB NOT NULL,
+        sealed BLOB NOT NULL,        -- AES-256-GCM of the raw private key; AAD binds name, did, kek_id
+        created_at TEXT NOT NULL
+    )""")
+
+
 # Run in order, once each. A database's PRAGMA user_version is the number it has had.
 # Append new steps at the end; never edit or reorder one that has shipped. SCHEMA above is
 # frozen (the first release's tables plus orders.vault_payment, which v1 adds to older files):
 # new tables and columns go only in a step here, never in SCHEMA.
-MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_add_vault_payment, _add_indexes, _add_tenancy]
+MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_add_vault_payment, _add_indexes, _add_tenancy, _add_server_keys]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

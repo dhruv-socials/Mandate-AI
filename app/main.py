@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html as htmllib
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from decimal import Decimal
@@ -21,13 +22,22 @@ from .demo_agent import SCRIPTS, ScriptedClient
 from .config import settings
 from .container import get_gateway
 from .crypto import SignatureError, b64url_decode
+from .keystore import KeystoreError
 from .models import Constraints
 from .paypal import MockPayPal, PayPalError
 
+log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # Open the keys now: a missing or wrong MANDATE_KEK stops the server at start-up with a clear
+    # message, instead of every request failing later.
+    try:
+        get_gateway()
+    except KeystoreError as exc:
+        log.error("Cannot start: %s", exc)
+        raise
     # Serverless (Vercel) has no long-lived process to run a background thread in.
     job = CleanupJob(get_gateway, 0 if os.getenv("VERCEL") else settings.cleanup_interval_seconds)
     job.start()

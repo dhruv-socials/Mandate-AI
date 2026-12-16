@@ -17,6 +17,7 @@ from .agent import ToolBox
 from .cleanup_job import CleanupJob
 from .config import settings
 from .container import get_gateway
+from .keystore import KeystoreError
 
 server = MCPServer(
     "mandate-paypal",
@@ -61,5 +62,9 @@ def purchase(product_id: str, quantity: int = 1) -> dict:
 if __name__ == "__main__":
     if not settings.demo_mode:
         sys.exit("The in-process MCP server needs DEMO_MODE=1 (it signs with the built-in agent key).")
+    try:  # open the keys now, so a missing or wrong MANDATE_KEK stops it here with a clear message
+        get_gateway()
+    except KeystoreError as exc:
+        sys.exit(f"Cannot start: {exc}")
     CleanupJob(get_gateway, settings.cleanup_interval_seconds).start()  # daemon thread, ends with the process
     server.run("streamable-http" if "--http" in sys.argv else "stdio")

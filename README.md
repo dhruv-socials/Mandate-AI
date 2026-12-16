@@ -230,7 +230,7 @@ Example client config for stdio:
 }
 ```
 
-The MCP server signs purchases with the built-in agent's key, so it runs only in demo mode (the default).
+The MCP server signs purchases with the built-in agent's key, so it runs only in demo mode (the default). It shares the web app's database and keys: give it the same `DATA_DIR` and `MANDATE_KEK` as the web app (in the client config's `env`, if you set them), or it can't open the agent's key.
 
 The design point: a payment toolkit gives an agent the ability to pay. Putting Mandate AI in front of it gives the agent limits it cannot override.
 
@@ -266,7 +266,8 @@ app/
   policy.py        Deterministic policy engine (allow / deny / step_up)
   models.py        Intent, Cart and Payment Mandates, purchase requests
   crypto.py        Ed25519 keys, did:key, compact JWS signing and verification
-  ledger.py        SQLite store and hash-chained audit log
+  ledger.py        SQLite store: users, keys, mandates, orders, hash-chained audit log, migrations
+  keystore.py      The server's signing keys, sealed at rest with AES-256-GCM
   paypal.py        PayPal Orders v2 sandbox client and offline mock
   catalog.py       Catalog and merchant-side cart signing
   agent.py         LLM shopping agent (tool-use loop)
@@ -296,8 +297,10 @@ docs/              Screenshots
 **Current limits (this is an early-stage project)**
 
 - There is no user login yet. The data model has users, their signing keys and their agents, but the app runs in demo mode (`DEMO_MODE`, on by default) as one built-in user, and every API call acts for that user. With demo mode off the user API answers `401` until login exists.
-- The demo user's signing key is held by the server rather than the user's device, and there is one built-in agent and one merchant key per server instance.
+- The demo user's signing key is held by the server rather than the user's device, and there is one built-in agent and one merchant key per server instance. These keys are stored in the database encrypted with AES-256-GCM under `MANDATE_KEK` (see below).
 - Carts contain a single product.
+
+**Server keys at rest.** The keys the server holds are sealed in the database with a key-encryption key that is not in the database. Set `MANDATE_KEK` (make one with `python -m app.keystore new-kek`) and keep it outside the data folder. In demo mode, if it is not set, one is generated in `DATA_DIR/keys/kek`; that protects copies of the database, but not the server's disk. A missing or wrong KEK stops the app at start-up with a message saying which; it never makes new keys in place of ones it can't open. Plaintext keys from older versions (`DATA_DIR/keys/*.pem`) are moved in on first start and the files renamed to `*.pem.imported`: delete them once the app works. To change the KEK, set `MANDATE_KEK_NEW` and run `python -m app.keystore rotate` with the same `DATA_DIR` as the app, then switch `MANDATE_KEK` to the new value. It changes nothing unless every key re-seals.
 
 ## Testing
 

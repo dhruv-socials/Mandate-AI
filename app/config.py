@@ -44,6 +44,10 @@ class Settings:
     # holds. There are no accounts yet, so with it off the user API answers 401.
     demo_mode: bool = _bool("DEMO_MODE", True)
 
+    # Key-encryption key that seals the server's signing keys in the database (base64 of
+    # 32 random bytes: python -m app.keystore new-kek). Empty: demo mode generates one in
+    # DATA_DIR/keys/kek; without demo mode the app refuses to start.
+    mandate_kek: str = os.getenv("MANDATE_KEK", "")
     data_dir: Path = Path(os.getenv("DATA_DIR", "./var"))
     # How often the background cleanup job runs (app/cleanup_job.py). 0 turns it off.
     cleanup_interval_seconds: float = float(os.getenv("CLEANUP_INTERVAL_SECONDS", "300"))

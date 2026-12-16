@@ -9,8 +9,8 @@ from pathlib import Path
 
 from .catalog import LocalCatalog
 from .config import settings
-from .crypto import Identity
 from .gateway import MandateGateway
+from .keystore import SERVER_KEY_NAMES, KeyStore, load_kek
 from .ledger import Ledger
 from .paypal import make_client
 
@@ -35,16 +35,20 @@ def _build() -> MandateGateway:
     data_dir.mkdir(parents=True, exist_ok=True)
 
     key_dir = data_dir / "keys"
+    ledger = Ledger(data_dir / "mandate.db")
+    keys = KeyStore(ledger, load_kek(settings.mandate_kek, key_dir / "kek", allow_generate=settings.demo_mode))
+    for name in SERVER_KEY_NAMES:  # plaintext PEM keys from older versions move into the keystore once
+        keys.import_pem(name, key_dir / f"{name}.pem")
 
     return MandateGateway(
-        ledger=Ledger(data_dir / "mandate.db"),
+        ledger=ledger,
         paypal=make_client(data_dir),
         catalog=LocalCatalog(settings.catalog_path),
-        # Demo simplification: the user's "device key" lives on the server.
-        # In production it would stay on the user's phone (passkey / secure enclave).
-        user=Identity.load_or_create("user", key_dir),
-        agent=Identity.load_or_create("agent", key_dir),
-        merchant_identity=Identity.load_or_create("merchant", key_dir),
+        # Demo simplification: the user's "device key" lives on the server (sealed at rest).
+        # Roadmap step 5 moves it to the user's device.
+        user=keys.identity("user"),
+        agent=keys.identity("agent"),
+        merchant_identity=keys.identity("merchant"),
         vault_enabled=settings.vault_enabled,
         approval_timeout=timedelta(minutes=settings.approval_timeout_minutes),
     )
