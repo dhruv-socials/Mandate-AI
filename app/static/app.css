@@ -125,15 +125,15 @@ img, svg { display: block; }
   text-decoration: none; color: var(--muted); font-weight: 600; font-size: var(--fs-base);
 }
 .nav a svg { width: 20px; height: 20px; flex: none; }
-.nav a:hover { background: var(--surface-2); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .nav a:hover { background: var(--surface-2); color: var(--ink); } }
 .nav a.is-active { color: var(--brand); }
 /* One pill slides to the selected item. It sits behind the items (z-index -1 inside an
    isolated host); until JS has placed it, the selected item paints its own background. */
 .slide-host { position: relative; isolation: isolate; }
-.slide-pill { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: -1; pointer-events: none; transition: transform .32s cubic-bezier(.3, .9, .3, 1), width .32s, height .32s; }
+.slide-pill { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: -1; pointer-events: none; transition: transform var(--dur-move) var(--ease-out), width var(--dur-move) var(--ease-out), height var(--dur-move) var(--ease-out); }
 .nav-wrap .slide-pill { background: var(--brand-soft); border-radius: var(--r-ctl); }
 .nav-wrap:not([data-ready]) .nav a.is-active { background: var(--brand-soft); }
-.nav a.is-active:hover { background: transparent; }
+@media (hover: hover) and (pointer: fine) { .nav a.is-active:hover { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .slide-pill { transition: none; } }
 .nav-badge { margin-left: auto; min-width: 22px; padding: 0 7px; border-radius: 99px; background: var(--wait); color: #fff; font-size: var(--fs-xs); line-height: 20px; text-align: center; }
 .sidebar-foot { margin-top: auto; }
@@ -184,28 +184,49 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
   display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
   height: 40px; padding: 0 var(--s-4); border-radius: var(--r-ctl); border: 1px solid transparent;
   font-weight: 600; font-size: var(--fs-md); cursor: pointer; text-decoration: none; white-space: nowrap;
-  transition: background .15s, border-color .15s, transform .06s;
 }
-.btn:active { transform: translateY(1px); }
 .btn[disabled] { opacity: .55; cursor: not-allowed; }
 .btn svg { width: 18px; height: 18px; }
 .btn-sm { height: 34px; padding: 0 var(--s-3); font-size: var(--fs-md); border-radius: var(--r-sm); }
 .btn-primary { background: var(--brand); color: #fff; }
-.btn-primary:hover { background: #2E2575; }
+@media (hover: hover) and (pointer: fine) { .btn-primary:hover { background: #2E2575; } }
 .btn-ghost { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
-.btn-ghost:hover { background: var(--surface-2); }
+@media (hover: hover) and (pointer: fine) { .btn-ghost:hover { background: var(--surface-2); } }
 .btn-danger { background: var(--surface); border-color: #EBC3C8; color: var(--stop); }
-.btn-danger:hover { background: var(--stop-soft); }
+@media (hover: hover) and (pointer: fine) { .btn-danger:hover { background: var(--stop-soft); } }
 .btn-dark { background: var(--ink); color: #fff; }
-.btn-dark:hover { background: #2A2940; }
+@media (hover: hover) and (pointer: fine) { .btn-dark:hover { background: #2A2940; } }
 .btn-paypal { background: var(--paypal); border-color: var(--paypal-edge); color: #111B2E; }
-.btn-paypal:hover { background: #F4B829; }
+@media (hover: hover) and (pointer: fine) { .btn-paypal:hover { background: #F4B829; } }
 .btn-white { background: #fff; color: var(--brand-deep); }
-.btn-white:hover { background: #F1EFFF; }
+@media (hover: hover) and (pointer: fine) { .btn-white:hover { background: #F1EFFF; } }
 .btn-on-dark { background: rgba(255,255,255,.12); color: #fff; border-color: rgba(255,255,255,.22); }
-.btn-on-dark:hover { background: rgba(255,255,255,.2); }
+@media (hover: hover) and (pointer: fine) { .btn-on-dark:hover { background: rgba(255,255,255,.2); } }
+/* Pressing anything gives a small, quick scale-down; colour changes ease on their own,
+   slower clock. Hover is only for mouse pointers (gated above), so a tap never sticks. */
+.btn, .nav a, .tabbar a, .chip-btn, .filter, .seg, .icon-btn, .send, .close, .toast-x, .qty button,
+.toggle-chip span, .row, .last-block {
+  transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease, color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+.btn:active:not([disabled]), .chip-btn:active, .filter:active, .seg:active, .icon-btn:active, .send:active:not([disabled]),
+.close:active, .toast-x:active, .qty button:active, .toggle-chip:active span, .tabbar a:active { transform: scale(.97); }
+/* rows and nav items are wide: a press darkens them instead of shrinking the whole line */
+.rows .row:active, .last-block:active { background-color: #EFEFF5; }
+.nav a:active { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) {
+  .filter:not(.is-active):hover { color: var(--ink); border-color: #BDB6EE; }
+  .seg:not(.is-active):hover { color: var(--ink); }
+  .icon-btn:hover { background: var(--surface-2); border-color: var(--line-strong); }
+  .close:hover { background: var(--line); }
+  .qty button:hover { background: var(--line); }
+  .toggle-chip:hover input:not(:checked) + span { border-color: #BDB6EE; color: var(--ink); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn, .chip-btn, .filter, .seg, .icon-btn, .send, .close, .toast-x, .qty button, .toggle-chip span, .tabbar a { transform: none !important; }
+}
 .link { color: var(--brand); font-weight: 600; text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer; font-size: var(--fs-md); }
-.link:hover { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) { .link:hover { text-decoration: underline; } }
 .link-danger { color: var(--stop); }
 
 .input, .field input, .field textarea {
@@ -239,13 +260,13 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
 .guilloche { position: absolute; width: 440px; height: 440px; z-index: -1; pointer-events: none; }
 .guilloche ellipse { fill: none; stroke: var(--guilloche-ink, rgba(255,255,255,.075)); stroke-width: 1; }
 .spotlight { position: relative; overflow: hidden; isolation: isolate; }
-.spotlight::before, .spotlight::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .3s; }
+.spotlight::before, .spotlight::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity var(--dur-enter) ease; }
 /* a soft light that follows the pointer, and one glare pass on hover (mouse users only) */
 .spotlight::before { background: radial-gradient(340px circle at var(--mx, 70%) var(--my, 30%), var(--spot, rgba(190, 180, 255, .42)), var(--spot-edge, rgba(150, 135, 255, .14)) 42%, transparent 70%); }
 .spotlight::after { background: linear-gradient(105deg, transparent 36%, rgba(255,255,255,.09) 45%, rgba(255,255,255,.18) 50%, rgba(255,255,255,.09) 55%, transparent 64%); transform: translateX(-100%); }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .spotlight:hover::before { opacity: 1; }
-  .spotlight:hover::after { opacity: 1; transform: translateX(100%); transition: transform 1s cubic-bezier(.2, .8, .2, 1), opacity .2s; }
+  .spotlight:hover::after { opacity: 1; transform: translateX(100%); transition: transform .9s var(--ease-out), opacity var(--dur-fast) ease; }
 }
 
 /* ------------------------------------------------------------------ home */
@@ -317,7 +338,7 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
   padding: var(--s-3) var(--s-5); border: 0; background: none; text-align: left; width: 100%; cursor: pointer; border-top: 1px solid var(--line);
 }
 .rows .row:first-child { border-top: 0; }
-.row:hover { background: var(--surface-2); }
+@media (hover: hover) and (pointer: fine) { .row:hover { background: var(--surface-2); } }
 .row .art { width: 44px; height: 44px; }
 .row-title { font-weight: 600; font-size: var(--fs-base); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-sub { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -472,28 +493,24 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
 .composer { border-top: 1px solid var(--line); padding: var(--s-3) var(--s-4) var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); background: #fff; border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
 .chips { display: flex; gap: var(--s-2); overflow-x: auto; padding-bottom: 2px; }
 .chip-btn { flex: none; border: 1px solid var(--line-strong); background: #fff; border-radius: 99px; padding: 6px var(--s-3); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; white-space: nowrap; }
-.chip-btn:hover { border-color: #BDB6EE; background: var(--brand-soft); }
+@media (hover: hover) and (pointer: fine) { .chip-btn:hover { border-color: #BDB6EE; background: var(--brand-soft); } }
 .chip-btn.demo { border-color: #D9D4FA; background: #F6F5FE; color: var(--brand); font-weight: 600; }
 /* one box holds the message and the send button; it lights up as a whole on focus */
 .prompt-box {
   display: flex; align-items: flex-end; gap: var(--s-2); padding: 5px 5px 5px var(--s-4);
   border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: #fff;
-  transition: border-color .15s, box-shadow .15s;
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
 .prompt-box:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(58, 47, 140, .16); }
 .prompt-box textarea { flex: 1; min-width: 0; resize: none; min-height: 38px; max-height: 140px; padding: var(--s-2) 0; border: 0; background: none; font-size: var(--fs-base); line-height: 1.4; }
 .prompt-box textarea:focus { outline: none; }
 .send {
   width: 38px; height: 38px; border-radius: var(--r-ctl); border: 0; background: #ECEBF4; color: var(--faint);
-  display: grid; place-items: center; cursor: pointer; flex: none; transition: background .15s, color .15s, transform .15s;
+  display: grid; place-items: center; cursor: pointer; flex: none;
 }
 .send svg { width: 19px; height: 19px; }
 .prompt-box.has-text .send { background: var(--brand); color: #fff; }
-.prompt-box.has-text .send:hover { background: #2E2575; }
-@media (prefers-reduced-motion: no-preference) {
-  .prompt-box.has-text .send { animation: pop .2s cubic-bezier(.2, 1.4, .4, 1); }
-  @keyframes pop { from { transform: scale(.85); } }
-}
+@media (hover: hover) and (pointer: fine) { .prompt-box.has-text .send:hover { background: #2E2575; } }
 .send[disabled] { opacity: .5; cursor: progress; }
 .composer-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: 18px; }
 .hardened { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-xs); color: var(--muted); }
@@ -563,7 +580,7 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
 .lab h2 { font-size: var(--fs-xl); font-weight: 700; }
 .lab-sub { color: #A9A7C2; font-size: var(--fs-md); margin-top: 4px; max-width: 46ch; }
 .lab .btn-dark { background: #fff; color: #17162A; }
-.lab .btn-dark:hover { background: #E9E7FA; }
+@media (hover: hover) and (pointer: fine) { .lab .btn-dark:hover { background: #E9E7FA; } }
 .score { display: flex; align-items: baseline; gap: var(--s-3); margin: var(--s-5) 0 6px; flex-wrap: wrap; }
 .score b { font-size: var(--fs-4xl); font-weight: 800; letter-spacing: -0.04em; color: #7BE3B8; line-height: 1; }
 .score b.is-bad { color: #FF8F9B; }
@@ -703,7 +720,7 @@ main { padding: var(--s-3) var(--s-8) var(--s-12); outline: none; }
 .toast > svg { width: 18px; height: 18px; flex: none; fill: none; stroke: #7BE3B8; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .toast.is-error > svg { stroke: #FF8F9B; }
 .toast-x { width: 28px; height: 28px; flex: none; border: 0; border-radius: var(--r-sm); background: transparent; color: rgba(255,255,255,.55); cursor: pointer; display: grid; place-items: center; }
-.toast-x:hover { background: rgba(255,255,255,.1); color: #fff; }
+@media (hover: hover) and (pointer: fine) { .toast-x:hover { background: rgba(255,255,255,.1); color: #fff; } }
 .toast-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 .toast-timer { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255,255,255,.3); transform-origin: left; animation: drain var(--life, 4.2s) linear forwards; }
 .toast.is-error .toast-timer { background: #FF8F9B; }
