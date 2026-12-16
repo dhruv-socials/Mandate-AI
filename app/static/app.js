@@ -264,7 +264,7 @@ function verdictHTML(r, { productId, name, quantity } = {}) {
     ? `<a class="btn btn-paypal btn-sm" href="${esc(r.approve_url)}">Approve on PayPal</a>`
     : r.status === "captured" && r.order_id
       ? `<button class="link" data-open-order="${esc(r.order_id)}">View receipt</button>`
-      : r.status === "denied" ? `<span class="muted" style="font-size:13px">Never reached PayPal</span>` : "";
+      : r.status === "denied" ? `<span class="verdict-note">Never reached PayPal</span>` : "";
   const reasons = (r.status === "denied" || r.status === "error") && r.reasons?.length
     ? `<ul class="verdict-reasons">${r.reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
   return `<div class="verdict ${v.cls}">
@@ -353,8 +353,8 @@ function mcardHTML(m, { actions = true } = {}) {
       <span class="m-pending" data-w="card-pending:${esc(m.id)}" style="width:${Math.min(100, (pending / total) * 100)}%"></span>
     </div>
     <div class="meter-legend">
-      <span><i style="background:#6EE7B7"></i>Paid <b data-count="card-paid:${esc(m.id)}" data-to="${paid}">${money(paid)}</b></span>
-      <span><i style="background:#F5C062"></i>Waiting for approval <b data-count="card-pending:${esc(m.id)}" data-to="${pending}">${money(pending)}</b></span>
+      <span><i class="dot-paid"></i>Paid <b data-count="card-paid:${esc(m.id)}" data-to="${paid}">${money(paid)}</b></span>
+      <span><i class="dot-pending"></i>Waiting for approval <b data-count="card-pending:${esc(m.id)}" data-to="${pending}">${money(pending)}</b></span>
     </div>
     <dl class="mcard-limits">
       <div><dt>Per purchase</dt><dd>${money(c.per_txn_max)}</dd></div>
@@ -366,7 +366,7 @@ function mcardHTML(m, { actions = true } = {}) {
       ${c.blocked_categories.map((x) => `<span class="tag tag-no">${esc(titleCase(x))}</span>`).join("")}</div>
     <div class="mcard-foot">
       <div class="mcard-sig"><svg viewBox="0 0 120 28" aria-hidden="true"><path d="M2 20c8-14 14-14 12 0s10-16 16-8 6 10 12-2 10-4 12 4 12-10 18-6 10 8 16 2 14-6 28-4"/></svg>
-        <div style="min-width:0">Signed by you · Ed25519<span class="mono">${esc(m.id)}</span></div></div>
+        <div class="mcard-sig-text">Signed by you · Ed25519<span class="mono">${esc(m.id)}</span></div></div>
       ${actions ? `<div class="mcard-actions"><a class="btn btn-sm btn-on-dark" href="#/mandates">Manage</a><a class="btn btn-sm btn-white" href="#/agent">Shop with agent</a></div>` : ""}
     </div>
   </article>`;
@@ -412,7 +412,7 @@ function renderHome() {
       <section class="card">
         <div class="card-head"><h2>Needs your approval</h2>${pend.length ? `<span class="status st-wait">${pend.length}</span>` : ""}</div>
         ${pend.length ? `<div>${pend.slice(0, 3).map(apprHTML).join("")}</div>${pend.length > 3 ? `<div class="card-foot"><a class="link" href="#/approvals">See all ${pend.length}</a></div>` : ""}`
-          : `<div class="empty-state" style="padding:28px 20px">${icon("inbox")}<h3>You're all caught up</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} land here for your approval.` : "Each purchase your agent makes waits here until you approve it on PayPal."}</p></div>`}
+          : `<div class="empty-state is-compact">${icon("inbox")}<h3>You're all caught up</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} land here for your approval.` : "Each purchase your agent makes waits here until you approve it on PayPal."}</p></div>`}
       </section>
       <section class="card protect">
         <div class="protect-head"><span class="protect-icon">${icon("shield")}</span>
@@ -421,7 +421,7 @@ function renderHome() {
           <div class="stat"><b data-count="blocked:${esc(m.id)}" data-to="${den.length}" data-fmt="int">${den.length}</b><span>Blocked attempts</span></div>
           <div class="stat"><b data-count="stopped:${esc(m.id)}" data-to="${stopped}">${money(stopped)}</b><span>Stopped from leaving</span></div>
         </div>
-        ${last ? `<button class="last-block row" style="display:block;grid-template-columns:none;border-radius:12px;padding:12px 14px" data-open-denial="${last.seq}">
+        ${last ? `<button class="last-block" data-open-denial="${last.seq}">
             <b>Last blocked: ${esc(last.product)}${last.amount ? ` · ${money(last.amount)}` : ""}</b><p>${esc(last.reasons[0] || shortReason(last))}</p></button>`
           : `<p class="protect-sub">If your agent is ever tricked into buying something outside your limits, the attempt is blocked and shows up here.</p>`}
         <a class="link" href="#/security">Test it yourself</a>
@@ -476,15 +476,15 @@ function renderActivity() {
     ["declined", "Declined", count((i) => i.kind === "order" && (i.status === "cancelled" || i.status === "failed" || i.status === "expired"))],
   ];
   $("#v-activity").innerHTML = `<div class="filters" role="tablist">${filters.map(([id, label, n]) =>
-      `<button class="filter ${f === id ? "is-active" : ""}" data-filter="${id}" role="tab" aria-selected="${f === id}">${label} ${n ? `<span style="opacity:.6">${n}</span>` : ""}</button>`).join("")}</div>
+      `<button class="filter ${f === id ? "is-active" : ""}" data-filter="${id}" role="tab" aria-selected="${f === id}">${label} ${n ? `<span class="filter-n">${n}</span>` : ""}</button>`).join("")}</div>
     ${groups.length ? groups.map((g) => `<p class="day">${esc(g.label)}</p><section class="card"><div class="rows">${g.items.map(rowHTML).join("")}</div></section>`).join("")
       : `<section class="card"><div class="empty-state">${icon("activity")}<h3>Nothing here yet</h3><p>Purchases and blocked attempts appear here as your agent shops.</p></div></section>`}`;
 }
 
 function renderMandates() {
   const list = mandates();
-  $("#v-mandates").innerHTML = `<div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-bottom:18px">
-      <p class="page-intro" style="margin:0">Each mandate is signed with your key and names exactly one agent. The agent can't change it; only you can revoke it.</p>
+  $("#v-mandates").innerHTML = `<div class="page-head">
+      <p class="page-intro">Each mandate is signed with your key and names exactly one agent. The agent can't change it; only you can revoke it.</p>
       <button class="btn btn-primary" data-new-mandate>${icon("plus")}New mandate</button></div>
     ${list.length ? `<div class="mgrid">${list.map((m) => {
       const b = m.budget, c = m.constraints, active = b.status === "active", current = m.id === state.mandateId;
@@ -523,18 +523,18 @@ function renderSecurity() {
     <div class="stack">
       <section class="card">
         <div class="chain ${chain.valid ? "chain-ok" : "chain-bad"}">${icon(chain.valid ? "checkCircle" : "xCircle")}
-          <div style="flex:1"><b style="color:var(--ink)">${chain.valid ? "Audit log intact" : `Audit log broken at #${chain.broken_at_seq}`}</b>
-            <p class="muted" style="font-size:13px">${chain.events || 0} hash-chained events. Editing any row breaks the chain.</p></div>
+          <div class="chain-text"><b>${chain.valid ? "Audit log intact" : `Audit log broken at #${chain.broken_at_seq}`}</b>
+            <p class="chain-sub">${chain.events || 0} hash-chained events. Editing any row breaks the chain.</p></div>
           <button class="btn btn-ghost btn-sm" id="btn-verify">Verify</button></div>
         <ol class="events">${events.slice(0, 30).map((e) => `<li class="${mark(e.seq)}" data-seq="${e.seq}"><span class="ev-seq">#${e.seq}</span>
-          <div style="min-width:0"><span class="ev-type">${esc(EVENT_NAMES[e.type] || e.type)}</span><span class="ev-hash">${e.hash.slice(0, 20)}… ← ${e.prev_hash.slice(0, 10)}…</span></div>
+          <div class="ev-main"><span class="ev-type">${esc(EVENT_NAMES[e.type] || e.type)}</span><span class="ev-hash">${e.hash.slice(0, 20)}… ← ${e.prev_hash.slice(0, 10)}…</span></div>
           <span class="ev-time">${timeOf(e.ts)}</span></li>`).join("")}</ol>
       </section>
       <section class="card">
         <div class="card-head"><h2>Keys and identities</h2></div>
         <div class="ids">${[["You", "Signs mandates", ids.user, "key"], ["Shopping agent", "Signs purchase requests", ids.agent, "agent"], ["Merchant", "Signs carts and prices", ids.merchant, "store"]]
           .map(([who, role, did, ic]) => `<div class="id-row"><span class="id-icon">${icon(ic)}</span>
-            <div style="min-width:0"><b>${who}</b><span class="muted" style="font-size:12.5px">${role}</span><span class="mono">${esc(did)}</span></div>
+            <div class="id-text"><b>${who}</b><span class="id-role">${role}</span><span class="mono">${esc(did)}</span></div>
             <button class="btn btn-ghost btn-sm" data-copy="${esc(did)}" aria-label="Copy ${who} key id">${icon("copy")}</button></div>`).join("")}</div>
       </section>
     </div></div>`;
@@ -643,7 +643,7 @@ function renderAgentChrome() {
         <div><dt>Max per item</dt><dd>${c.max_quantity_per_item}</dd></div>
         <div><dt>Allowed</dt><dd>${esc((c.allowed_categories.length ? c.allowed_categories : ["Any"]).map(titleCase).join(", "))}</dd></div>
       </dl></section>
-    <section class="card rail-how"><b>How the agent is kept honest</b>
+    <section class="rail-how"><h3>How the agent is kept honest</h3>
       <p>The agent holds no payment details. It can only send signed purchase requests, and your mandate decides each one before PayPal is called.</p>
       <a class="link" href="#/security">See the attack test</a></section>`;
   animateFigures(rail);
@@ -674,7 +674,7 @@ function renderWelcome() {
   const c = m.constraints;
   body.innerHTML = `<div class="welcome"><span class="agent-avatar">${icon("agent")}</span><h2>What should I buy?</h2>
     <p>I can spend ${money(m.budget.remaining)} more, nothing over ${money(c.per_txn_max)} at once. Anything above ${money(c.step_up_above)} comes to you for approval on PayPal.</p>
-    ${state.config.agent_ready ? "" : `<p style="font-size:13px">Live model is off on this server, so the suggestions below run scripted demos. Every purchase still goes through the real gateway.</p>`}</div>`;
+    ${state.config.agent_ready ? "" : `<p class="welcome-note">Live model is off on this server, so the suggestions below run scripted demos. Every purchase still goes through the real gateway.</p>`}</div>`;
 }
 
 function addMsg(html) {
@@ -852,7 +852,7 @@ function closeDrawer() {
 }
 
 async function openOrder(orderId) {
-  openDrawer("Payment details", `<div class="thinking" style="display:flex;gap:10px;color:var(--muted)">Loading…</div>`);
+  openDrawer("Payment details", `<div class="drawer-loading"><span class="shimmer">Loading the payment record…</span></div>`);
   let ev;
   try { ev = await api(`/api/evidence/${encodeURIComponent(orderId)}`); }
   catch (err) { openDrawer("Payment details", `<p>${esc(err.message)}</p>`); return; }
@@ -860,9 +860,9 @@ async function openOrder(orderId) {
   const order = (state.data.orders || []).find((o) => o.paypal_order_id === orderId);
   const [label, cls] = ORDER_STATUS[ev.status] || [titleCase(ev.status), "st-muted"];
   const events = [...ev.audit_events].sort((a, b) => a.seq - b.seq).filter((e, i, arr) => arr.findIndex((x) => x.seq === e.seq) === i);
-  const sig = (title, text, did, ok = true) => `<div class="sig" style="${ok ? "" : "border-color:#F1CDD2;background:#FFF8F9"}">
-      <span class="sig-icon" style="${ok ? "" : "background:var(--stop)"}"><svg viewBox="0 0 24 24">${ok ? I.check : I.close}</svg></span>
-      <div style="min-width:0"><b>${title}</b><p>${text}</p>${did ? `<span class="mono">${esc(did)}</span>` : ""}</div></div>`;
+  const sig = (title, text, did, ok = true) => `<div class="sig ${ok ? "" : "is-bad"}">
+      <span class="sig-icon"><svg viewBox="0 0 24 24">${ok ? I.check : I.close}</svg></span>
+      <div class="sig-text"><b>${title}</b><p>${text}</p>${did ? `<span class="mono">${esc(did)}</span>` : ""}</div></div>`;
   const body = `
     <div class="receipt-top">${art(item.product_id)}
       <p class="receipt-amount">${money(ev.amount, ev.currency)}</p>
@@ -900,7 +900,7 @@ function openDenial(seq) {
       <span class="status st-stop">Blocked</span></div>
     <p class="callout"><b>No money moved.</b> This attempt was stopped by your mandate before PayPal was called.</p>
     <div><p class="block-title">Why it was blocked</p><ul class="reasons">${d.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>
-    <div><p class="block-title">Gateway checks</p><div class="verdict" style="margin:0">${checksHTML({ status: "denied", rules: d.rules })}</div></div>
+    <div><p class="block-title">Gateway checks</p><div class="verdict is-flat">${checksHTML({ status: "denied", rules: d.rules })}</div></div>
     <dl class="kv"><div><dt>When</dt><dd>${dateOf(d.ts)}, ${timeOf(d.ts)}</dd></div>
       <div><dt>Rules</dt><dd class="mono">${esc(d.rules.join(", "))}</dd></div>
       <div><dt>Mandate</dt><dd class="mono">${esc(d.mandate_id)}</dd></div></dl>`,
@@ -919,7 +919,7 @@ function openNewMandate() {
         <label class="field">Max per item<input name="max_quantity_per_item" type="number" min="1" max="100" value="5" required></label>
         <label class="field">Valid for (days)<input name="valid_days" type="number" min="1" max="365" value="30" required></label>
       </div>
-      <fieldset class="field" style="border:0;padding:0;margin:0"><legend style="margin-bottom:8px">Allowed categories</legend>
+      <fieldset class="field fieldset"><legend>Allowed categories</legend>
         <div class="toggles">${cats.map((c) => `<label class="toggle-chip"><input type="checkbox" name="cat" value="${c}" ${["groceries", "household"].includes(c) ? "checked" : ""}><span>${esc(titleCase(c))}</span></label>`).join("")}</div></fieldset>
       <div class="never">Never allowed: ${blocked.map((b) => `<span class="chip chip-stop">${esc(titleCase(b))}</span>`).join("")}</div>
       <p class="callout">Your key signs these limits. The agent can only spend within them, and you can revoke the mandate at any time.</p>
