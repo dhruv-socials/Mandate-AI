@@ -526,23 +526,33 @@ function renderHome() {
 
 function apprHTML(o) {
   const c = constraintsOf(o.mandate_id);
-  const why = o.step_up ? `Above your ${money(c?.step_up_above)} approval threshold` : "Allowed by your mandate · confirm the payment on PayPal";
-  return `<div class="appr">${art(o.product_id)}
-    <div><div class="appr-top"><p class="appr-name">${esc(o.product)}${o.quantity > 1 ? ` × ${o.quantity}` : ""}</p><span class="row-amount">${money(o.amount, o.currency)}</span></div>
-      <p class="appr-why">${esc(why)}</p>
-      <div class="appr-actions">
-        <a class="btn btn-paypal btn-sm" href="${esc(o.approve_url)}">Approve on PayPal</a>
-        <button class="btn btn-ghost btn-sm" data-decline="${esc(o.paypal_order_id)}">Decline</button>
-        <button class="link" data-open-order="${esc(o.paypal_order_id)}">Details</button>
-      </div></div></div>`;
+  const why = o.step_up ? `Above your ${money(c?.step_up_above)} approval threshold` : "Allowed by your mandate. Nothing is charged until you approve.";
+  return `<article class="appr">${art(o.product_id)}
+    <div class="appr-main"><button class="need-name" data-open-order="${esc(o.paypal_order_id)}">${esc(o.product)}${o.quantity > 1 ? ` × ${o.quantity}` : ""}</button>
+      <p class="appr-meta">${esc(merchantOf(o.product_id) || titleCase(o.category))} · asked ${timeOf(o.created_at)}</p>
+      <p class="need-sub">${checkMarks(checkStates(o))}<span>${esc(why)}</span></p></div>
+    <span class="appr-amt">${money(o.amount, o.currency)}</span>
+    <div class="appr-actions"><button class="btn btn-ghost" data-decline="${esc(o.paypal_order_id)}">Decline</button>
+      <a class="btn btn-paypal" href="${esc(o.approve_url)}">Approve on PayPal</a></div></article>`;
 }
 
 function renderApprovals() {
   const pend = pendingOrders();
-  $("#v-approvals").innerHTML = pend.length
-    ? `<p class="page-intro">Your agent asked to buy these. Nothing is charged until you approve on PayPal. Declining releases the amount back to your budget.</p>
-       <section class="card approvals-list">${pend.map(apprHTML).join("")}</section>`
-    : `<section class="card"><div class="empty-state">${icon("inbox")}<h3>You're all caught up</h3><p>When your agent needs your go-ahead, the purchase waits here.</p><a class="btn btn-primary" href="#/agent">Open the agent</a></div></section>`;
+  const waiting = pend.reduce((sum, o) => sum + Number(o.amount || 0), 0);
+  $("#v-approvals").innerHTML = `<div class="split">
+    <section class="split-main" aria-labelledby="appr-title">
+      <div class="sec-head"><h2 id="appr-title">Waiting for you${pend.length ? ` <small>${pend.length} · ${money(waiting)}</small>` : ""}</h2></div>
+      ${pend.length ? `<div class="approvals-list">${pend.map(apprHTML).join("")}</div>`
+        : `<div class="empty-state">${icon("inbox")}<h3>Nothing is waiting for you</h3><p>When your agent needs your go-ahead, the purchase waits here.</p><a class="btn btn-primary" href="#/agent">Open the agent</a></div>`}
+    </section>
+    <aside class="panel-vault" aria-label="How approval works">
+      <h2>Nothing is charged until you approve</h2>
+      <ol class="steps-v">
+        <li><b>Your agent asks</b><span>It sends a signed request for one item at the merchant's signed price.</span></li>
+        <li><b>Your mandate checks it</b><span>All four checks pass, and the amount is held from your budget.</span></li>
+        <li><b>You approve on PayPal</b><span>Only then is it paid. Declining releases the amount back to your budget.</span></li>
+      </ol>
+    </aside></div>`;
 }
 
 function renderActivity() {
@@ -568,10 +578,15 @@ function renderActivity() {
     ["blocked", "Blocked", count((i) => i.kind === "denial")],
     ["declined", "Declined", count((i) => i.kind === "order" && (i.status === "cancelled" || i.status === "failed" || i.status === "expired"))],
   ];
-  $("#v-activity").innerHTML = `<div class="filters" role="tablist">${filters.map(([id, label, n]) =>
-      `<button class="filter ${f === id ? "is-active" : ""}" data-filter="${id}" role="tab" aria-selected="${f === id}">${label} ${n ? `<span class="filter-n">${n}</span>` : ""}</button>`).join("")}</div>
-    ${groups.length ? groups.map((g) => `<p class="day">${esc(g.label)}</p><section class="card"><div class="rows">${g.items.map(rowHTML).join("")}</div></section>`).join("")
-      : `<section class="card"><div class="empty-state">${icon("activity")}<h3>Nothing here yet</h3><p>Purchases and blocked attempts appear here as your agent shops.</p></div></section>`}`;
+  const dayTotals = (items) => {
+    const spent = items.filter((i) => i.kind === "order" && ["captured", "awaiting_approval", "capturing"].includes(i.status)).reduce((t, i) => t + Number(i.amount || 0), 0);
+    const blocked = items.filter((i) => i.kind === "denial").length;
+    return [spent ? `${money(spent)} spent or waiting` : "", blocked ? `${blocked} blocked` : ""].filter(Boolean).join(" · ");
+  };
+  $("#v-activity").innerHTML = `<div class="filters" role="tablist" aria-label="Filter activity">${filters.map(([id, label, n]) =>
+      `<button class="filter ${f === id ? "is-active" : ""}" data-filter="${id}" role="tab" aria-selected="${f === id}">${label}${n ? ` <span class="filter-n">${n}</span>` : ""}</button>`).join("")}</div>
+    ${groups.length ? groups.map((g) => `<section class="day-group"><div class="sec-head day"><h2>${esc(g.label)}</h2><span>${dayTotals(g.items)}</span></div><div class="rows">${g.items.map(rowHTML).join("")}</div></section>`).join("")
+      : `<div class="empty-state">${icon("activity")}<h3>Nothing here yet</h3><p>${f === "all" ? "Purchases and blocked attempts appear here as your agent shops." : "Nothing matches this filter. Choose All to see everything."}</p></div>`}`;
 }
 
 function renderMandates() {
