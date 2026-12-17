@@ -45,6 +45,11 @@ const I = {
   store: '<path d="M4 9h16l-1-5H5z"/><path d="M5 9v11h14V9"/><path d="M9 20v-6h6v6"/>',
   shield: '<path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6z"/>',
   inbox: '<path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v6H3v-6z"/>',
+  // the four gateway checks, drawn as one pictogram family
+  ckSig: '<path d="M4.5 19.5h4L19 9l-4-4L4.5 15.5z"/><path d="m13 7 4 4"/><path d="M13 19.5h6.5"/>',
+  ckMandate: '<path d="M7 3.5h7.5L19 8v12.5H7z"/><path d="M14.5 3.5V8H19"/><circle cx="12.5" cy="14.5" r="2.6"/>',
+  ckCart: '<path d="M3.5 5.5h2.2l2.1 9.5h9.7l2-7H7"/><circle cx="9" cy="19" r="1.4"/><circle cx="16.5" cy="19" r="1.4"/>',
+  ckRules: '<path d="M12 4v16M8 20h8M5.5 8h13"/><path d="m5.5 8-2.5 6h5zM18.5 8 16 14h5z"/>',
 };
 const icon = (name, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${I[name]}</svg>`;
 
@@ -265,6 +270,25 @@ const merchantOf = (productId) => state.products.get(productId)?.merchant || "";
 
 // ------------------------------------------------------------------ gateway decision
 const STAGES = ["Agent signature", "Your mandate", "Merchant cart", "Spending rules"];
+const STAGE_ICONS = ["ckSig", "ckMandate", "ckCart", "ckRules"];
+const STAGE_STATE = { pass: "passed", fail: "failed", warn: "needs your approval", none: "not reached" };
+// The state of each of the four checks, in the order the gateway runs them.
+function checkStates(r) {
+  const fail = r.status === "denied" || r.kind === "denial" ? Math.min(...(r.rules || ["x"]).map(stageOf)) : -1;
+  return STAGES.map((_, i) => {
+    if (fail >= 0) return i < fail ? "pass" : i === fail ? "fail" : "none";
+    if (r.status === "error") return i < 3 ? "pass" : "fail";
+    if ((r.status === "step_up_required" || r.step_up) && i === 3) return "warn";
+    return "pass";
+  });
+}
+// The signature mark: four pictograms, one per check. Outline = not reached, solid = passed,
+// struck = failed, so the state never rests on colour alone.
+function checkMarks(states, cls = "") {
+  const label = STAGES.map((s, i) => `${s} ${STAGE_STATE[states[i]]}`).join(", ");
+  return `<span class="checks4 ${cls}" role="img" aria-label="${esc(label)}">${states.map((st, i) =>
+    `<span class="ck ${st}" style="--i:${i}" title="${STAGES[i]}: ${STAGE_STATE[st]}"><svg viewBox="0 0 24 24" aria-hidden="true">${I[STAGE_ICONS[i]]}</svg></span>`).join("")}</span>`;
+}
 function stageOf(rule) {
   if (/^request\./.test(rule)) return 0;
   if (/^(mandate|agent)\./.test(rule)) return 1;
@@ -1045,11 +1069,9 @@ function renderEnv() {
   pill.className = `pill ${sandbox ? "is-live" : ""}`;
   pill.innerHTML = `<i></i>${sandbox ? "PayPal sandbox" : "Offline demo"}`;
   pill.title = sandbox ? "Payments go through the PayPal sandbox" : "PayPal is simulated locally; no money moves";
-  $("#env-card").innerHTML = `<div class="env">
-    <div class="env-row"><b>${sandbox ? "PayPal sandbox" : "Offline demo"}</b></div>
-    <span>${sandbox ? "Real sandbox checkout" : "Checkout is simulated; no money moves"}</span>
-    <span>Agent: ${c.agent_ready ? "live model" : "demo runs"}</span>
-    <span>Saved wallet: ${c.vault_enabled ? "on" : "off"}</span></div>`;
+  $("#env-card").innerHTML = `<p><b>${sandbox ? "PayPal sandbox" : "Offline demo"}.</b> ${sandbox ? "Real sandbox checkout." : "Checkout is simulated; no money moves."}
+    Agent: ${c.agent_ready ? "live model" : "demo runs"}. Saved wallet: ${c.vault_enabled ? "on" : "off"}.</p>
+    <p>Every purchase is checked against your signed mandate before PayPal is called.</p>`;
 }
 
 // ------------------------------------------------------------------ routing and refresh
@@ -1108,7 +1130,7 @@ function bind() {
   window.addEventListener("hashchange", route);
   window.addEventListener("resize", placePills, { passive: true });
   document.fonts?.ready.then(placePills); // item widths change once the web font arrives
-  window.addEventListener("scroll", () => $(".appbar").classList.toggle("is-scrolled", window.scrollY > 4), { passive: true });
+  window.addEventListener("scroll", () => $(".topbar").classList.toggle("is-scrolled", window.scrollY > 4), { passive: true });
   document.addEventListener("keydown", (e) => {
     const drawer = $("#drawer");
     if (!drawerOpen()) return;
