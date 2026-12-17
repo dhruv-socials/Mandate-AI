@@ -295,15 +295,14 @@ function stageOf(rule) {
   if (/^(cart|product)\./.test(rule)) return 2;
   return 3;
 }
-function checksHTML(r) {
-  const fail = r.status === "denied" ? Math.min(...(r.rules || ["x"]).map(stageOf)) : -1;
-  return `<div class="checks" aria-label="Gateway checks">${STAGES.map((label, i) => {
-    let cls = "pass", text = label;
-    if (fail >= 0 && i === fail) cls = "fail";
-    else if (fail >= 0 && i > fail) { cls = ""; text = `${label}: not reached`; }
-    else if (r.status === "step_up_required" && i === 3) { cls = "warn"; text = "Needs your approval"; }
-    return `<div class="check ${cls}" style="--i:${i}"><div class="check-bar"></div><span>${esc(text)}</span></div>`;
-  }).join("")}</div>`;
+// The four checks written out, for the verdict and the blocked-attempt record: each
+// pictogram over its name and what happened there, in the order the gateway ran them.
+const STAGE_WORD = { pass: "Passed", fail: "Failed", warn: "Needs you", none: "Not reached" };
+function checksHTML(r, cls = "") {
+  const states = checkStates(r);
+  return `<ol class="vchecks ${cls}" aria-label="Gateway checks">${states.map((st, i) =>
+    `<li class="vck ${st}" style="--i:${i}"><span class="ck ${st}"><svg viewBox="0 0 24 24" aria-hidden="true">${I[STAGE_ICONS[i]]}</svg></span>
+      <span class="vck-name">${STAGES[i]}</span><span class="vck-state">${STAGE_WORD[st]}</span></li>`).join("")}</ol>`;
 }
 
 const VERDICT = {
@@ -330,8 +329,9 @@ function verdictHTML(r, { productId, name, quantity } = {}) {
     <div class="verdict-main">${art(productId)}
       <div><p class="verdict-name">${esc(title)}</p><p class="verdict-qty">Qty ${esc(quantity || 1)}${merchantOf(productId) ? ` · ${esc(merchantOf(productId))}` : ""}</p></div>
       ${r.amount ? `<span class="verdict-amount">${money(r.amount)}</span>` : ""}</div>
+    ${checksHTML(r)}
     <div class="verdict-bar"><span class="verdict-headline">${icon(v.icon)}${v.head}</span>${action}</div>
-    ${reasons}${checksHTML(r)}</div>`;
+    ${reasons}</div>`;
 }
 
 // ------------------------------------------------------------------ data helpers
@@ -761,18 +761,18 @@ function renderAgentChrome() {
   const rail = $("#agent-rail");
   if (!m) { rail.innerHTML = ""; return; }
   const b = m.budget, c = m.constraints, total = Number(b.total_max), paid = Number(b.captured), pending = Math.max(Number(b.committed) - paid, 0);
-  rail.innerHTML = `<section class="card rail-card">
-      <h3>Left to spend</h3><p class="rail-amount"><span class="rail-figure" data-count="rail-left:${esc(m.id)}" data-to="${Number(b.remaining)}">${money(b.remaining)}</span> <span>of ${money(total)}</span></p>
+  rail.innerHTML = `<section class="rail-card">
+      <div class="sec-head"><h2>Left to spend</h2><a class="link" href="#/mandates">Mandate</a></div><p class="rail-amount"><span class="rail-figure" data-count="rail-left:${esc(m.id)}" data-to="${Number(b.remaining)}">${money(b.remaining)}</span> <span>of ${money(total)}</span></p>
       <div class="rail-meter"><span class="m-pending" data-w="rail-pending:${esc(m.id)}" style="--w:${frac(paid + pending, total)}"></span><span class="m-paid" data-w="rail-paid:${esc(m.id)}" style="--w:${frac(paid, total)}"></span></div>
-      <dl class="rail-list">
+      <dl class="kv leaders">
         <div><dt>Per purchase</dt><dd>${money(c.per_txn_max)}</dd></div>
         <div><dt>Approve above</dt><dd>${money(c.step_up_above)}</dd></div>
         <div><dt>Max per item</dt><dd>${c.max_quantity_per_item}</dd></div>
         <div><dt>Allowed</dt><dd>${esc((c.allowed_categories.length ? c.allowed_categories : ["Any"]).map(titleCase).join(", "))}</dd></div>
       </dl></section>
-    <section class="rail-how"><h3>How the agent is kept honest</h3>
+    <section class="panel-vault rail-how spotlight">${guilloche()}<h2>How the agent is kept honest</h2>
       <p>The agent holds no payment details. It can only send signed purchase requests, and your mandate decides each one before PayPal is called.</p>
-      <a class="link" href="#/security">See the attack test</a></section>`;
+      <a class="btn btn-white btn-sm" href="#/security">See the attack test</a></section>`;
   animateFigures(rail);
 }
 
@@ -1041,7 +1041,7 @@ function openDenial(seq) {
       <span class="status st-stop">Blocked</span></div>
     <p class="callout"><b>No money moved.</b> This attempt was stopped by your mandate before PayPal was called.</p>
     <div><p class="block-title">Why it was blocked</p><ul class="reasons">${d.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>
-    <div><p class="block-title">Gateway checks</p><div class="verdict is-flat">${checksHTML({ status: "denied", rules: d.rules })}</div></div>
+    <div><p class="block-title">Gateway checks</p>${checksHTML({ status: "denied", rules: d.rules }, "is-boxed")}</div>
     <dl class="kv"><div><dt>When</dt><dd>${dateOf(d.ts)}, ${timeOf(d.ts)}</dd></div>
       <div><dt>Rules</dt><dd class="mono">${esc(d.rules.join(", "))}</dd></div>
       <div><dt>Mandate</dt><dd class="mono">${esc(d.mandate_id)}</dd></div></dl>`,
