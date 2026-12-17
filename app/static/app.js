@@ -89,7 +89,8 @@ function dayLabel(ts) {
 function stars(r) {
   if (!r) return "";
   const full = Math.round(r);
-  return `<span class="stars" aria-label="Rated ${r} out of 5">${"★".repeat(full)}${"☆".repeat(5 - full)}<span>${r.toFixed(1)}</span></span>`;
+  const star = (on) => `<svg viewBox="0 0 24 24" aria-hidden="true" class="${on ? "on" : ""}"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>`;
+  return `<span class="stars" role="img" aria-label="Rated ${r} out of 5">${Array.from({ length: 5 }, (_, i) => star(i < full)).join("")}<span aria-hidden="true">${r.toFixed(1)}</span></span>`;
 }
 
 // ------------------------------------------------------------------ motion: figures count up, meters grow
@@ -510,7 +511,7 @@ function renderHome() {
       </form>
     </div>
     <section class="home-needs" aria-labelledby="needs-title">
-      <div class="sec-head"><h2 id="needs-title">Needs you${counts ? ` <small>${counts}</small>` : ""}</h2>${pend.length > 3 ? `<a class="link" href="#/approvals">All ${pend.length} approvals</a>` : ""}</div>
+      <div class="sec-head"><h2 id="needs-title">Needs you${counts ? ` <small>${counts}</small>` : ""}</h2>${pend.length > 2 ? `<a class="link" href="#/approvals">All ${pend.length} approvals</a>` : ""}</div>
       ${needs.length ? `<div class="needs">${pend.slice(0, 3).map(needHTML).join("")}${recentBlocks.map(needHTML).join("")}</div>`
         : `<div class="empty-state is-compact">${icon("inbox")}<h3>Nothing needs you</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} wait here for your approval.` : "Each purchase your agent makes waits here until you approve it on PayPal."}</p></div>`}
     </section>
@@ -1007,7 +1008,7 @@ async function openOrder(orderId) {
   const body = `
     <div class="receipt-top">${art(item.product_id)}
       <div class="receipt-id"><p class="receipt-name">${esc(item.name)}${item.quantity > 1 ? ` × ${item.quantity}` : ""}</p>
-      <span class="status ${cls}">${label}</span></div>
+      <span class="receipt-checks">${checkMarks(checkStates(order || { status: ev.status }))}<span class="status ${cls}">${label}</span></span></div>
       <p class="receipt-amount">${money(ev.amount, ev.currency)}</p></div>
     <dl class="kv leaders">
       <div><dt>Merchant</dt><dd>${esc(merchantOf(item.product_id) || item.merchant_id)}</dd></div>
@@ -1037,7 +1038,7 @@ function openDenial(seq) {
   openDrawer("Blocked attempt", `
     <div class="receipt-top">${art(d.product_id)}
       <div class="receipt-id"><p class="receipt-name">${esc(d.product)}${d.quantity > 1 ? ` × ${d.quantity}` : ""}</p>
-      <span class="status st-stop">Blocked</span></div>
+      <span class="receipt-checks">${checkMarks(checkStates({ kind: "denial", rules: d.rules }))}<span class="status st-stop">Blocked</span></span></div>
       <p class="receipt-amount is-blocked">${d.amount ? money(d.amount) : "—"}</p></div>
     <p class="callout"><b>No money moved.</b> This attempt was stopped by your mandate before PayPal was called.</p>
     <div><p class="block-title">Why it was blocked</p><ul class="reasons">${d.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>
