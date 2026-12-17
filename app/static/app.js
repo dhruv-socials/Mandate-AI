@@ -1001,27 +1001,27 @@ async function openOrder(orderId) {
   const order = (state.data.orders || []).find((o) => o.paypal_order_id === orderId);
   const [label, cls] = ORDER_STATUS[ev.status] || [titleCase(ev.status), "st-muted"];
   const events = [...ev.audit_events].sort((a, b) => a.seq - b.seq).filter((e, i, arr) => arr.findIndex((x) => x.seq === e.seq) === i);
-  const sig = (title, text, did, ok = true) => `<div class="sig ${ok ? "" : "is-bad"}">
-      <span class="sig-icon"><svg viewBox="0 0 24 24">${ok ? I.check : I.close}</svg></span>
-      <div class="sig-text"><b>${title}</b><p>${text}</p>${did ? `<span class="mono">${esc(did)}</span>` : ""}</div></div>`;
+  const sig = (title, text, did, ok = true) => `<li class="sig ${ok ? "" : "is-bad"}">
+      <span class="sig-icon" role="img" aria-label="${ok ? "Valid" : "Does not match"}"><svg viewBox="0 0 24 24" aria-hidden="true">${ok ? I.check : I.close}</svg></span>
+      <div class="sig-text"><b>${title}</b><p>${text}</p>${did ? `<span class="mono">${esc(did)}</span>` : ""}</div></li>`;
   const body = `
     <div class="receipt-top">${art(item.product_id)}
-      <p class="receipt-amount">${money(ev.amount, ev.currency)}</p>
-      <p class="receipt-name">${esc(item.name)}${item.quantity > 1 ? ` × ${item.quantity}` : ""}</p>
+      <div class="receipt-id"><p class="receipt-name">${esc(item.name)}${item.quantity > 1 ? ` × ${item.quantity}` : ""}</p>
       <span class="status ${cls}">${label}</span></div>
-    <dl class="kv">
+      <p class="receipt-amount">${money(ev.amount, ev.currency)}</p></div>
+    <dl class="kv leaders">
       <div><dt>Merchant</dt><dd>${esc(merchantOf(item.product_id) || item.merchant_id)}</dd></div>
       <div><dt>PayPal order</dt><dd class="mono">${esc(ev.paypal_order_id)}</dd></div>
       ${ev.capture_id ? `<div><dt>Capture</dt><dd class="mono">${esc(ev.capture_id)}</dd></div>` : ""}
       <div><dt>Requested</dt><dd>${dateOf(req.issued_at)}, ${timeOf(req.issued_at)}</dd></div>
       <div><dt>Mandate</dt><dd class="mono">${esc(intent.id)}</dd></div>
     </dl>
-    <div><p class="block-title">Signed records</p><div class="sig-list">
+    <div><p class="block-title">Signed records</p><ol class="sig-list">
       ${sig("You signed the mandate", `${money(intent.constraints.total_max)} total, up to ${money(intent.constraints.per_txn_max)} per purchase`, ev.intent_mandate.signed_by)}
       ${sig("Merchant signed the cart", `${item.quantity} × ${esc(item.name)} at ${money(item.unit_price)}`, ev.cart_mandate.signed_by)}
       ${sig("Agent signed the request", `Single-use request sent at ${timeOf(req.issued_at)}`, ev.agent_request.signed_by)}
       ${sig("Payment id links all three", ev.hash_links.payment_mandate_id_matches ? "The PayPal request id is the hash of your mandate and the merchant's cart" : "The payment id does not match the signed records", "", ev.hash_links.payment_mandate_id_matches)}
-    </div></div>
+    </ol></div>
     <div><p class="block-title">Timeline</p><ol class="tl">${events.map((e) => `<li>${esc(EVENT_NAMES[e.type] || e.type)}<span>${timeOf(e.ts)}</span></li>`).join("")}</ol></div>
     <p class="callout">${ev.audit_chain.valid ? "<b>Audit log verified.</b> This bundle can be checked offline with the public keys above." : "<b>Audit log check failed.</b>"}
       <br><a class="link" href="/api/evidence/${encodeURIComponent(orderId)}" download="evidence-${esc(orderId)}.json">Download evidence file</a></p>`;
@@ -1036,14 +1036,14 @@ function openDenial(seq) {
   if (!d) return;
   openDrawer("Blocked attempt", `
     <div class="receipt-top">${art(d.product_id)}
-      <p class="receipt-amount is-blocked">${d.amount ? money(d.amount) : "—"}</p>
-      <p class="receipt-name">${esc(d.product)}${d.quantity > 1 ? ` × ${d.quantity}` : ""}</p>
+      <div class="receipt-id"><p class="receipt-name">${esc(d.product)}${d.quantity > 1 ? ` × ${d.quantity}` : ""}</p>
       <span class="status st-stop">Blocked</span></div>
+      <p class="receipt-amount is-blocked">${d.amount ? money(d.amount) : "—"}</p></div>
     <p class="callout"><b>No money moved.</b> This attempt was stopped by your mandate before PayPal was called.</p>
     <div><p class="block-title">Why it was blocked</p><ul class="reasons">${d.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>
     <div><p class="block-title">Gateway checks</p>${checksHTML({ status: "denied", rules: d.rules }, "is-boxed")}</div>
-    <dl class="kv"><div><dt>When</dt><dd>${dateOf(d.ts)}, ${timeOf(d.ts)}</dd></div>
-      <div><dt>Rules</dt><dd class="mono">${esc(d.rules.join(", "))}</dd></div>
+    <dl class="kv leaders"><div><dt>When</dt><dd>${dateOf(d.ts)}, ${timeOf(d.ts)}</dd></div>
+      <div><dt>Rules</dt><dd class="mono-lines">${d.rules.map(esc).join("<br>")}</dd></div>
       <div><dt>Mandate</dt><dd class="mono">${esc(d.mandate_id)}</dd></div></dl>`,
     `<button class="btn btn-ghost" data-close>Close</button>`);
 }
