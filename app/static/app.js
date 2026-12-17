@@ -359,16 +359,62 @@ const ORDER_STATUS = {
   expired: ["Expired", "st-muted"],
 };
 
+// A ledger row: the item, the four checks it passed through, and what it cost.
 function rowHTML(it) {
   if (it.kind === "denial") {
-    return `<button class="row" data-open-denial="${it.seq}">${art(it.product_id)}
-      <div><p class="row-title">${esc(it.product)}</p><p class="row-sub">${esc(shortReason(it))} · ${timeOf(it.ts)}</p></div>
-      <div class="row-end"><span class="row-amount is-blocked">${it.amount ? money(it.amount) : ""}</span><span class="status st-stop">Blocked</span></div></button>`;
+    return `<button class="row is-blocked" data-open-denial="${it.seq}">${art(it.product_id)}
+      <div class="row-main"><p class="row-title">${esc(it.product)}</p><p class="row-sub">${esc(shortReason(it))} · ${timeOf(it.ts)}</p></div>
+      ${checkMarks(checkStates(it))}
+      <div class="row-end"><span class="row-amount is-blocked">${it.amount ? money(it.amount) : "—"}</span><span class="status st-stop">Blocked</span></div></button>`;
   }
   const [label, cls] = ORDER_STATUS[it.status] || [titleCase(it.status), "st-muted"];
   return `<button class="row" data-open-order="${esc(it.paypal_order_id)}">${art(it.product_id)}
-    <div><p class="row-title">${esc(it.product)}${it.quantity > 1 ? ` × ${it.quantity}` : ""}</p><p class="row-sub">${esc(merchantOf(it.product_id) || titleCase(it.category))} · ${timeOf(it.ts)}</p></div>
+    <div class="row-main"><p class="row-title">${esc(it.product)}${it.quantity > 1 ? ` × ${it.quantity}` : ""}</p><p class="row-sub">${esc(merchantOf(it.product_id) || titleCase(it.category))} · ${timeOf(it.ts)}</p></div>
+    ${checkMarks(checkStates(it))}
     <div class="row-end"><span class="row-amount">${money(it.amount, it.currency)}</span><span class="status ${cls}">${label}</span></div></button>`;
+}
+
+// What needs you: a purchase waiting for approval, or an attempt your mandate just stopped.
+function needHTML(it) {
+  if (it.kind === "denial") {
+    return `<div class="need is-blocked">
+      <div class="need-main"><button class="need-name" data-open-denial="${it.seq}">${esc(it.product)}</button>
+        <p class="need-sub">${checkMarks(checkStates(it))}<span>Blocked · ${esc(shortReason(it))}</span></p></div>
+      <span class="need-amt is-blocked">${it.amount ? money(it.amount) : "—"}</span></div>`;
+  }
+  const c = constraintsOf(it.mandate_id);
+  const why = it.step_up ? ` · above your ${money(c?.step_up_above)} threshold` : "";
+  return `<div class="need">
+    <div class="need-main"><button class="need-name" data-open-order="${esc(it.paypal_order_id)}">${esc(it.product)}${it.quantity > 1 ? ` × ${it.quantity}` : ""}</button>
+      <p class="need-sub">${checkMarks(checkStates(it))}<span>${esc(merchantOf(it.product_id) || titleCase(it.category))}${esc(why)}</span></p></div>
+    <span class="need-amt">${money(it.amount, it.currency)}</span>
+    <div class="need-actions"><button class="btn btn-ghost btn-sm" data-decline="${esc(it.paypal_order_id)}">Decline</button>
+      <a class="btn btn-paypal btn-sm" href="${esc(it.approve_url)}">Approve on PayPal</a></div></div>`;
+}
+
+// The four checks, explained once, with what each has stopped under this mandate.
+const STAGE_NOTES = [
+  "From your agent, fresh, never replayed",
+  "Signed by you, active, naming this agent",
+  "The merchant signed exact items and prices",
+  "Within your budget, caps and categories",
+];
+function checksFieldHTML(denials) {
+  const stopped = [0, 0, 0, 0], value = [0, 0, 0, 0];
+  for (const d of denials) {
+    const i = checkStates({ kind: "denial", rules: d.rules }).indexOf("fail");
+    if (i >= 0) { stopped[i] += 1; value[i] += Number(d.amount || 0); }
+  }
+  return `<section class="field-vault spotlight" aria-labelledby="checks-title">${guilloche()}
+    <div class="field-inner">
+      <div class="field-lede"><h2 id="checks-title">Four checks before PayPal</h2>
+        <p>Every purchase your agent asks for passes these in order. A fooled agent still can't spend outside your mandate.</p>
+        <a class="btn btn-sm btn-on-dark" href="#/security">Run the attack test</a></div>
+      <ol class="field-checks">${STAGES.map((label, i) => `<li>
+        <span class="big-ck"><svg viewBox="0 0 24 24" aria-hidden="true">${I[STAGE_ICONS[i]]}</svg></span>
+        <b>${label}</b><span>${STAGE_NOTES[i]}</span>
+        <em class="${stopped[i] ? "has-stops" : ""}">${stopped[i] ? `Stopped ${stopped[i]}${value[i] ? ` · ${money(value[i])}` : ""}` : "Nothing stopped yet"}</em></li>`).join("")}</ol>
+    </div></section>`;
 }
 
 function shortReason(d) {
@@ -450,43 +496,31 @@ function renderHome() {
   const items = activityItems(m.id);
   const pend = pendingOrders().filter((o) => o.mandate_id === m.id);
   const den = (state.data.denials || []).filter((d) => d.mandate_id === m.id);
-  const stopped = den.reduce((s, d) => s + Number(d.amount || 0), 0);
-  const last = den[0];
+  const recentBlocks = den.slice(0, 2).map((d) => ({ kind: "denial", ...d }));
+  const needs = [...pend, ...recentBlocks];
+  const counts = [pend.length ? `${pend.length} to approve` : "", den.length ? `${den.length} blocked` : ""].filter(Boolean).join(" · ");
 
   el.innerHTML = `<div class="home-grid">
-    <div class="stack">
+    <div class="home-main">
       ${mcardHTML(m)}
-      <form class="card ask" id="home-ask">
+      <form class="ask" id="home-ask">
         <span class="agent-avatar">${icon("agent")}</span>
         <input name="q" placeholder="Ask your agent to buy something…" aria-label="Ask your agent" autocomplete="off">
         <button class="btn btn-primary" type="submit">Ask</button>
       </form>
-      <section class="card">
-        <div class="card-head"><h2>Recent activity</h2>${items.length ? `<a class="link" href="#/activity">See all</a>` : ""}</div>
-        ${items.length ? `<div class="rows">${items.slice(0, 6).map(rowHTML).join("")}</div>`
-          : `<div class="empty-state">${icon("activity")}<h3>No activity yet</h3><p>Ask your agent to buy something and it shows up here.</p></div>`}
-      </section>
     </div>
-    <div class="stack">
-      <section class="card">
-        <div class="card-head"><h2>Needs your approval</h2>${pend.length ? `<span class="status st-wait">${pend.length}</span>` : ""}</div>
-        ${pend.length ? `<div>${pend.slice(0, 3).map(apprHTML).join("")}</div>${pend.length > 3 ? `<div class="card-foot"><a class="link" href="#/approvals">See all ${pend.length}</a></div>` : ""}`
-          : `<div class="empty-state is-compact">${icon("inbox")}<h3>You're all caught up</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} land here for your approval.` : "Each purchase your agent makes waits here until you approve it on PayPal."}</p></div>`}
-      </section>
-      <section class="card protect">
-        <div class="protect-head"><span class="protect-icon">${icon("shield")}</span>
-          <div><h3>Protected by your mandate</h3><p class="protect-sub">Checked before PayPal, every time</p></div></div>
-        <div class="protect-stats">
-          <div class="stat"><b data-count="blocked:${esc(m.id)}" data-to="${den.length}" data-fmt="int">${den.length}</b><span>Blocked attempts</span></div>
-          <div class="stat"><b data-count="stopped:${esc(m.id)}" data-to="${stopped}">${money(stopped)}</b><span>Stopped from leaving</span></div>
-        </div>
-        ${last ? `<button class="last-block" data-open-denial="${last.seq}">
-            <b>Last blocked: ${esc(last.product)}${last.amount ? ` · ${money(last.amount)}` : ""}</b><p>${esc(last.reasons[0] || shortReason(last))}</p></button>`
-          : `<p class="protect-sub">If your agent is ever tricked into buying something outside your limits, the attempt is blocked and shows up here.</p>`}
-        <a class="link" href="#/security">Test it yourself</a>
-      </section>
-    </div>
-  </div>`;
+    <section class="home-needs" aria-labelledby="needs-title">
+      <div class="sec-head"><h2 id="needs-title">Needs you${counts ? ` <small>${counts}</small>` : ""}</h2>${pend.length > 3 ? `<a class="link" href="#/approvals">All ${pend.length} approvals</a>` : ""}</div>
+      ${needs.length ? `<div class="needs">${pend.slice(0, 3).map(needHTML).join("")}${recentBlocks.map(needHTML).join("")}</div>`
+        : `<div class="empty-state is-compact">${icon("inbox")}<h3>Nothing needs you</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} wait here for your approval.` : "Each purchase your agent makes waits here until you approve it on PayPal."}</p></div>`}
+    </section>
+  </div>
+  ${checksFieldHTML(den)}
+  <section class="ledger" aria-labelledby="recent-title">
+    <div class="sec-head"><h2 id="recent-title">Recent activity</h2>${items.length ? `<a class="link" href="#/activity">See all activity</a>` : ""}</div>
+    ${items.length ? `<div class="rows">${items.slice(0, 6).map(rowHTML).join("")}</div>`
+      : `<div class="empty-state">${icon("activity")}<h3>No activity yet</h3><p>Ask your agent to buy something and it shows up here.</p></div>`}
+  </section>`;
   animateFigures(el);
 }
 

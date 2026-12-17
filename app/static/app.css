@@ -115,7 +115,7 @@ img, svg { display: block; }
 
 /* ------------------------------------------------------------------ shell */
 /* One top bar on a 4px indigo rule; the selected item's underline joins the rule. */
-.app { min-height: 100vh; display: flex; flex-direction: column; }
+.app { min-height: 100vh; display: flex; flex-direction: column; overflow-x: clip; }
 .topbar {
   position: sticky; top: 0; z-index: 10; height: var(--appbar);
   display: flex; align-items: stretch; gap: var(--s-10); padding: 0 var(--gutter);
@@ -293,7 +293,11 @@ main { padding: var(--s-8) var(--gutter) var(--s-12); outline: none; }
 }
 
 /* ------------------------------------------------------------------ home */
-.home-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: var(--s-5); align-items: start; }
+/* The card and what needs you share the first row; the indigo field of the four checks
+   runs full width beneath; the ledger closes the page. */
+.home-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--col-gap); align-items: start; }
+.home-main { grid-column: 1 / 8; display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
+.home-needs { grid-column: 8 / 13; min-width: 0; }
 .stack { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
 
 /* the mandate card: a signed instrument */
@@ -354,27 +358,62 @@ main { padding: var(--s-8) var(--gutter) var(--s-12); outline: none; }
 .steps b { display: block; font-size: var(--fs-base); }
 .steps span { color: var(--muted); font-size: var(--fs-md); }
 
-/* ask box on home */
-.ask { display: flex; gap: var(--s-3); padding: var(--s-4); align-items: center; }
-.ask .agent-avatar { width: 40px; height: 40px; }
-.ask input { flex: 1; min-width: 0; height: 44px; border: 1px solid var(--line-strong); border-radius: var(--r); padding: 0 var(--s-4); font-size: var(--fs-base); }
-.ask input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(58, 47, 140, .16); }
+/* ask bar under the card */
+.ask { display: flex; gap: var(--s-3); padding: var(--s-2); align-items: center; border: 1.5px solid var(--line-strong); border-radius: var(--r); transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease; }
+.ask:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(43, 33, 112, .14); }
+.ask .agent-avatar { width: 36px; height: 36px; }
+.ask input { flex: 1; min-width: 0; height: 40px; border: 0; padding: 0 var(--s-1); font-size: var(--fs-base); background: none; }
+.ask input:focus { outline: none; }
 
-/* lists of items: activity, approvals */
+/* needs you: approvals first, then what was just stopped */
+.needs { display: flex; flex-direction: column; }
+.need { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-4); padding: var(--s-4) 0; border-bottom: 1px solid var(--line); }
+.need-name { padding: 0; border: 0; background: none; cursor: pointer; text-align: left; font-weight: 700; font-size: var(--fs-base); line-height: 1.35; }
+@media (hover: hover) and (pointer: fine) { .need-name:hover { color: var(--brand); text-decoration: underline; text-decoration-color: var(--line-strong); } }
+.need-sub { display: flex; align-items: center; gap: var(--s-2); margin-top: 6px; font-size: var(--fs-sm); color: var(--muted); min-width: 0; }
+.need-sub > span:last-child { min-width: 0; }
+.need-amt { font-size: var(--fs-xl); font-weight: 800; letter-spacing: -0.03em; white-space: nowrap; }
+.need-amt.is-blocked { color: var(--stop); font-weight: 700; text-decoration: line-through; text-decoration-thickness: 2px; }
+.need.is-blocked .need-sub > span:last-child { color: #8E1D2B; }
+.need-actions { grid-column: 1 / -1; display: flex; gap: var(--s-2); justify-content: flex-end; }
+
+/* the four checks: a full-bleed indigo field in the mandate card's own material */
+.field-vault {
+  position: relative; overflow: hidden; isolation: isolate; color: #fff;
+  margin: var(--s-12) calc(50% - 50vw); padding: var(--s-12) max(var(--gutter), calc(50vw - 672px));
+  background: var(--vault); --guilloche-ink: rgba(255,255,255,.06);
+}
+.field-vault .guilloche { right: max(-120px, calc(50vw - 900px)); top: -170px; width: 520px; height: 520px; }
+.field-inner { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--col-gap); align-items: start; }
+.field-lede { grid-column: 1 / 5; display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-3); }
+.field-lede h2 { font-size: var(--fs-3xl); font-weight: 800; letter-spacing: -0.035em; line-height: 1.1; }
+.field-lede p { color: var(--on-vault); max-width: 36ch; }
+.field-lede .btn { margin-top: var(--s-2); }
+.field-checks { grid-column: 5 / 13; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--col-gap); counter-reset: ck; }
+.field-checks li { display: flex; flex-direction: column; gap: 4px; padding-top: var(--s-4); border-top: 1px solid rgba(255,255,255,.22); }
+.big-ck { width: 64px; height: 64px; border: 2px solid #fff; border-radius: var(--r-sm); display: grid; place-items: center; margin-bottom: var(--s-3); }
+.big-ck svg { width: 38px; height: 38px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.field-checks b { font-size: var(--fs-lg); }
+.field-checks span { font-size: var(--fs-sm); color: var(--on-vault); }
+.field-checks em { margin-top: var(--s-2); font-style: normal; font-size: var(--fs-sm); font-weight: 700; color: var(--on-vault); }
+.field-checks em.has-stops { color: #9BF0CB; }
+
+/* the ledger: rows under a ruled head. Item, the four checks, then the amount. */
+.ledger { margin-top: var(--s-2); }
 .rows { display: flex; flex-direction: column; }
 .row {
-  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: var(--s-4); align-items: center;
-  padding: var(--s-3) var(--s-5); border: 0; background: none; text-align: left; width: 100%; cursor: pointer; border-top: 1px solid var(--line);
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto minmax(120px, auto); gap: var(--s-4); align-items: center;
+  padding: var(--s-3) var(--s-2); border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; width: 100%; cursor: pointer;
 }
-.rows .row:first-child { border-top: 0; }
 @media (hover: hover) and (pointer: fine) { .row:hover { background: var(--surface-2); } }
 .row .art { width: 44px; height: 44px; }
+.row-main { min-width: 0; }
 .row-title { font-weight: 600; font-size: var(--fs-base); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-sub { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row-end { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.row-amount { font-weight: 700; }
-.row-amount.is-blocked { color: var(--faint); text-decoration: line-through; font-weight: 600; }
-.card .rows { padding: 6px 0 var(--s-2); }
+.row-end { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.row-amount { font-weight: 800; font-size: var(--fs-lg); letter-spacing: -0.02em; }
+.row-amount.is-blocked { color: var(--stop); text-decoration: line-through; text-decoration-thickness: 2px; font-weight: 700; }
+.card .rows { padding: 0; }
 .card-foot { padding: var(--s-3) var(--s-5) var(--s-4); border-top: 1px solid var(--line); }
 
 /* approvals card */
@@ -386,27 +425,6 @@ main { padding: var(--s-8) var(--gutter) var(--s-12); outline: none; }
 .appr-why { color: var(--muted); font-size: var(--fs-sm); margin-top: 2px; }
 .appr-actions { display: flex; gap: var(--s-2); margin-top: var(--s-3); flex-wrap: wrap; }
 .approvals-list .appr { background: var(--surface); }
-
-/* protection */
-.protect { padding: var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); }
-.protect-head { display: flex; gap: var(--s-3); align-items: center; }
-.protect-icon { width: 42px; height: 42px; border-radius: var(--r); display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; }
-.protect-icon svg { width: 22px; height: 22px; }
-.protect h3 { font-size: var(--fs-lg); }
-.protect-sub { color: var(--muted); font-size: var(--fs-md); }
-.protect-stats { display: grid; grid-template-columns: 1fr 1fr; padding: var(--s-4) 0; border-block: 1px solid var(--line); }
-.stat { padding: 0 var(--s-4); }
-.stat:first-child { padding-left: 0; }
-.stat + .stat { border-left: 1px solid var(--line); }
-.stat b { display: block; font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }
-.stat span { font-size: var(--fs-sm); color: var(--muted); }
-/* the last blocked attempt: tinted all round, never a one-sided stripe */
-.last-block {
-  display: block; width: 100%; text-align: left; cursor: pointer;
-  border: 1px solid #F1CDD2; background: #FFF8F9; border-radius: var(--r); padding: var(--s-3) var(--s-4); font-size: var(--fs-md);
-}
-.last-block b { display: block; font-size: var(--fs-md); }
-.last-block p { color: #7A2631; }
 
 /* ------------------------------------------------------------------ agent: chat */
 .agent-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s-5); align-items: start; }
@@ -816,7 +834,9 @@ main { padding: var(--s-8) var(--gutter) var(--s-12); outline: none; }
   .agent-rail { display: none; }
 }
 @media (max-width: 1040px) {
-  .home-grid, .sec-grid { grid-template-columns: minmax(0, 1fr); }
+  .home-main, .home-needs { grid-column: 1 / -1; }
+  .field-lede, .field-checks { grid-column: 1 / -1; }
+  .sec-grid { grid-template-columns: minmax(0, 1fr); }
   .onboard { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
@@ -850,7 +870,11 @@ main { padding: var(--s-8) var(--gutter) var(--s-12); outline: none; }
   .mcard-desc { font-size: var(--fs-lg); }
   .onboard { padding: var(--s-6); }
   .onboard h2 { font-size: var(--fs-2xl); }
-  .row { padding: var(--s-3) var(--s-4); }
+  .row { grid-template-columns: 44px minmax(0, 1fr) auto; padding: var(--s-3) 0; }
+  .row .checks4 { display: none; }
+  .field-vault { margin-block: var(--s-8); padding-block: var(--s-8); }
+  .field-checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .big-ck { width: 48px; height: 48px; } .big-ck svg { width: 28px; height: 28px; }
   .grid-2 { grid-template-columns: 1fr; }
   /* on phones the drawer is a bottom sheet */
   .drawer { top: auto; width: 100%; height: 90dvh; border-radius: var(--r-xl) var(--r-xl) 0 0; transform: translateY(calc(100% + 48px)); }
