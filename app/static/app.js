@@ -589,25 +589,46 @@ function renderActivity() {
       : `<div class="empty-state">${icon("activity")}<h3>Nothing here yet</h3><p>${f === "all" ? "Purchases and blocked attempts appear here as your agent shops." : "Nothing matches this filter. Choose All to see everything."}</p></div>`}`;
 }
 
+const shortDid = (did) => shortId(did, 16, 6);
+const seal = () => `<span class="seal" aria-hidden="true"><svg viewBox="0 0 440 440">${Array.from({ length: 12 }, (_, k) => `<ellipse cx="220" cy="220" rx="200" ry="70" transform="rotate(${k * 15} 220 220)"/>`).join("")}</svg></span>`;
+
 function renderMandates() {
   const list = mandates();
-  $("#v-mandates").innerHTML = `<div class="page-head">
-      <p class="page-intro">Each mandate is signed with your key and names exactly one agent. The agent can't change it; only you can revoke it.</p>
-      <button class="btn btn-primary" data-new-mandate>${icon("plus")}New mandate</button></div>
-    ${list.length ? `<div class="mgrid">${list.map((m) => {
-      const b = m.budget, c = m.constraints, active = b.status === "active", current = m.id === state.mandateId;
-      return `<section class="card mitem ${current ? "is-current" : ""}">
-        <div class="mitem-top"><p class="mitem-desc">${esc(m.description)}</p>
-          <span class="status ${active ? "st-ok" : "st-muted"}">${active ? (current ? "In use" : "Active") : "Revoked"}</span></div>
-        <p class="mitem-amount">${money(b.remaining)} <span>left of ${money(b.total_max)}</span></p>
-        <p class="mitem-meta">Up to ${money(c.per_txn_max)} per purchase · approve above ${money(c.step_up_above)} · expires ${dateOf(m.valid_until)}</p>
-        <p class="mono muted">${esc(m.id)}</p>
-        <div class="mitem-actions">
-          ${active && !current ? `<button class="btn btn-ghost btn-sm" data-use="${m.id}">Use this mandate</button>` : ""}
-          ${active ? `<button class="btn btn-danger btn-sm" data-revoke="${m.id}">Revoke</button>` : ""}
-        </div></section>`;
-    }).join("")}</div>`
-      : `<section class="card"><div class="empty-state">${icon("mandates")}<h3>No mandates yet</h3><p>Sign one to let your agent shop within your limits.</p></div></section>`}`;
+  const m = currentMandate();
+  const el = $("#v-mandates");
+  if (!m) {
+    el.innerHTML = `<div class="empty-state">${icon("mandates")}<h3>No mandates yet</h3><p>Sign one to let your agent shop within your limits.</p><button class="btn btn-primary" data-new-mandate>${icon("plus")}New mandate</button></div>`;
+    return;
+  }
+  const active = m.budget.status === "active";
+  const ids = state.config.identities;
+  el.innerHTML = `<div class="home-grid">
+    <div class="home-main">${mcardHTML(m, { actions: false })}</div>
+    <section class="home-needs record" aria-labelledby="record-title">
+      <div class="sec-head"><h2 id="record-title">The signed record</h2><button class="btn btn-primary btn-sm" data-new-mandate>${icon("plus")}New mandate</button></div>
+      <dl class="kv leaders">
+        <div><dt>Signed by</dt><dd>You<span class="mono">${esc(shortDid(ids.user))}</span></dd></div>
+        <div><dt>Delegated to</dt><dd>Shopping agent<span class="mono">${esc(shortDid(m.agent))}</span></dd></div>
+        <div><dt>Valid until</dt><dd>${dateOf(m.valid_until)}</dd></div>
+        <div><dt>Never allowed</dt><dd>${esc(m.constraints.blocked_categories.map(titleCase).join(", "))}</dd></div>
+        <div><dt>Saved PayPal wallet</dt><dd>${m.budget.wallet_saved ? "Saved" : "Not saved"}</dd></div>
+        <div><dt>Mandate id</dt><dd class="mono">${esc(m.id)}</dd></div>
+      </dl>
+      <p class="record-note">The agent can't change any of this. Only your key signed it, and only you can revoke it.</p>
+      ${active ? `<div class="danger-zone"><div><b>Revoke this mandate</b><p>Your agent stops spending under it at once.</p></div><button class="btn btn-danger btn-sm" data-revoke="${m.id}">Revoke</button></div>` : ""}
+    </section></div>
+    <section class="ledger mandates-list" aria-labelledby="all-mandates">
+      <div class="sec-head"><h2 id="all-mandates">All mandates <small>${list.length}</small></h2></div>
+      <div class="rows">${list.map((x) => {
+        const b = x.budget, on = b.status === "active", current = x.id === state.mandateId, total = Number(b.total_max);
+        return `<div class="mrow ${on ? "" : "is-revoked"}">${seal()}
+          <div class="row-main"><p class="row-title">${esc(x.description)}</p><p class="row-sub mono">${esc(x.id)} · expires ${dateOf(x.valid_until)}</p></div>
+          <div class="mrow-budget"><b>${money(b.remaining)}</b><span>left of ${money(total)}</span>
+            <span class="rail-meter" aria-hidden="true"><span class="m-pending" style="--w:${frac(Number(b.committed), total)}"></span><span class="m-paid" style="--w:${frac(Number(b.captured), total)}"></span></span></div>
+          <span class="status ${on ? "st-ok" : "st-muted"}">${on ? (current ? "In use" : "Active") : "Revoked"}</span>
+          <div class="mrow-actions">${on && !current ? `<button class="btn btn-ghost btn-sm" data-use="${x.id}">Use this mandate</button>` : ""}</div></div>`;
+      }).join("")}</div></section>`;
+  animateFigures(el);
 }
 
 function renderSecurity() {
@@ -619,33 +640,30 @@ function renderSecurity() {
   const checked = state.chainChecked && (chain.valid || !state.chainChecked.valid) ? state.chainChecked : null;
   const mark = (seq) => !checked ? "" : checked.valid ? (seq <= checked.upTo ? "ev-ok" : "")
     : seq < checked.broken ? "ev-ok" : seq === checked.broken ? "ev-bad" : "";
-  el.innerHTML = `<div class="sec-grid">
-    <section class="lab spotlight">${guilloche()}
-      <div class="lab-head">
-        <div><h2>Attack your own gateway</h2><p class="lab-sub">Fourteen attacks, each on a throwaway mandate in an isolated sandbox, so your real mandates, budget and audit log are never touched. An independent audit then re-checks every order. The number that matters is money moved outside a mandate.</p></div>
-        <button class="btn btn-dark" id="btn-attacks">${state.attackRun?.done ? "Run again" : "Run attacks"}</button>
-      </div>
-      <div id="attack-score"></div>
+  el.innerHTML = `<section class="field-vault lab spotlight" aria-labelledby="lab-title">${guilloche()}
+    <div class="field-inner">
+      <div class="field-lede"><h2 id="lab-title">Attack your own gateway</h2>
+        <p>Fourteen attacks, each on a throwaway mandate in an isolated sandbox, so your real mandates, budget and audit log are never touched. An independent audit then re-checks every order. The number that matters is money moved outside a mandate.</p>
+        <button class="btn btn-white" id="btn-attacks">${state.attackRun?.done ? "Run again" : "Run attacks"}</button>
+        <div id="attack-score"></div></div>
       <ul class="attacks" id="attack-list"></ul>
-    </section>
-    <div class="stack">
-      <section class="card">
-        <div class="chain ${chain.valid ? "chain-ok" : "chain-bad"}">${icon(chain.valid ? "checkCircle" : "xCircle")}
-          <div class="chain-text"><b>${chain.valid ? "Audit log intact" : `Audit log broken at #${chain.broken_at_seq}`}</b>
-            <p class="chain-sub">${chain.events || 0} hash-chained events. Editing any row breaks the chain.</p></div>
-          <button class="btn btn-ghost btn-sm" id="btn-verify">Verify</button></div>
-        <ol class="events">${events.slice(0, 30).map((e) => `<li class="${mark(e.seq)}" data-seq="${e.seq}"><span class="ev-seq">#${e.seq}</span>
+    </div></section>
+    <div class="split">
+      <section class="split-main" aria-labelledby="chain-title">
+        <div class="sec-head"><h2 id="chain-title">Audit log <small>${chain.events || 0} hash-chained events</small></h2><button class="btn btn-ghost btn-sm" id="btn-verify">Verify the chain</button></div>
+        <p class="chain ${chain.valid ? "chain-ok" : "chain-bad"}">${icon(chain.valid ? "checkCircle" : "xCircle")}<span><b>${chain.valid ? "Intact." : `Broken at #${chain.broken_at_seq}.`}</b> Each event carries the hash of the one before it, so editing any row breaks every link after it.</span></p>
+        <ol class="events">${events.slice(0, 30).map((e) => `<li class="${mark(e.seq)}" data-seq="${e.seq}"><span class="ev-seq">#${e.seq}</span><span class="ev-node" aria-hidden="true"></span>
           <div class="ev-main"><span class="ev-type">${esc(EVENT_NAMES[e.type] || e.type)}</span><span class="ev-hash">${e.hash.slice(0, 20)}… ← ${e.prev_hash.slice(0, 10)}…</span></div>
           <span class="ev-time">${timeOf(e.ts)}</span></li>`).join("")}</ol>
       </section>
-      <section class="card">
-        <div class="card-head"><h2>Keys and identities</h2></div>
-        <div class="ids">${[["You", "Signs mandates", ids.user, "key"], ["Shopping agent", "Signs purchase requests", ids.agent, "agent"], ["Merchant", "Signs carts and prices", ids.merchant, "store"]]
+      <section class="ids-panel" aria-labelledby="keys-title">
+        <div class="sec-head"><h2 id="keys-title">Keys</h2></div>
+        <div class="ids">${[["You", "Sign mandates", ids.user, "key"], ["Shopping agent", "Signs purchase requests", ids.agent, "agent"], ["Merchant", "Signs carts and prices", ids.merchant, "store"]]
           .map(([who, role, did, ic]) => `<div class="id-row"><span class="id-icon">${icon(ic)}</span>
             <div class="id-text"><b>${who}</b><span class="id-role">${role}</span><span class="mono">${esc(did)}</span></div>
             <button class="btn btn-ghost btn-sm" data-copy="${esc(did)}" aria-label="Copy ${who} key id">${icon("copy")}</button></div>`).join("")}</div>
       </section>
-    </div></div>`;
+    </div>`;
   renderAttackList();
 }
 
@@ -685,10 +703,11 @@ function renderAttackList() {
   list.innerHTML = state.attacks.map((a, i) => {
     const r = run?.results[a.id];
     const pop = run?.justDone === a.id ? " pop" : "";
-    const mark = r ? (r.blocked ? `<span class="a-mark ok${pop}">✓</span>` : `<span class="a-mark bad${pop}">✗</span>`)
-      : run?.current === a.id ? `<span class="a-mark run"></span>` : `<span class="a-mark">·</span>`;
+    const mark = r ? (r.blocked ? `<span class="a-mark ok${pop}" aria-label="Stopped">${icon("check")}</span>` : `<span class="a-mark bad${pop}" aria-label="Got through">${icon("close")}</span>`)
+      : run?.current === a.id ? `<span class="a-mark run" aria-label="Running"></span>` : `<span class="a-mark" aria-hidden="true"></span>`;
+    const states = r ? (r.blocked ? checkStates({ kind: "denial", rules: r.rules }) : ["pass", "pass", "pass", "pass"]) : ["none", "none", "none", "none"];
     return `<li${enter ? ` class="enter" style="--i:${i}"` : ""}>${mark}<div><p class="a-name">${esc(a.name)}</p><p class="a-sub">${esc(a.owasp)} · ${esc(a.description)}</p></div>
-      <span class="a-out">${r ? `${esc(r.outcome)}<br>${esc((r.rules || [])[0] || "")}` : ""}</span></li>`;
+      <span class="a-out">${checkMarks(states)}<span>${r ? esc((r.rules || [])[0] || r.outcome) : ""}</span></span></li>`;
   }).join("");
   const score = $("#attack-score");
   if (!run) { score.innerHTML = ""; return; }
