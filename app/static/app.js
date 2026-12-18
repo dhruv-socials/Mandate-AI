@@ -494,24 +494,56 @@ function cardHTML(m, opts) {
 // A simple local profile: a display name, an avatar colour and how the card looks. It lives in
 // this browser; accounts, sign-in and email come later (see the roadmap).
 const AVATAR_COLORS = [["indigo", "#2B2170"], ["graphite", "#2E3138"], ["emerald", "#0B6B4A"], ["ochre", "#9A5B0B"], ["crimson", "#A3243A"], ["teal", "#0E6170"]];
+const HEX = /^#[0-9a-f]{6}$/i;
 function profile() {
   let p = {};
   try { p = JSON.parse(localStorage.getItem("mandate.profile") || "{}"); } catch { /* private mode */ }
-  return { name: (p.name || "").trim() || "Demo shopper", color: AVATAR_COLORS.some(([c]) => c === p.color) ? p.color : "indigo", motion: p.motion !== false };
+  const color = AVATAR_COLORS.some(([c]) => c === p.color) || HEX.test(p.color || "") ? p.color : "indigo";
+  const photo = typeof p.photo === "string" && p.photo.startsWith("data:image/jpeg;base64,") ? p.photo : null;
+  return { name: (p.name || "").trim() || "Demo shopper", color, photo, motion: p.motion !== false };
 }
 function saveProfile(patch) {
   const p = { ...profile(), ...patch };
-  try { localStorage.setItem("mandate.profile", JSON.stringify(p)); } catch { /* private mode */ }
+  try { localStorage.setItem("mandate.profile", JSON.stringify(p)); }
+  catch { toast("Couldn't save your profile in this browser.", false); }
   renderAvatar();
   return p;
 }
 const initialsOf = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
-const colorOf = (c) => AVATAR_COLORS.find(([k]) => k === c)?.[1] || "#2B2170";
+const colorOf = (c) => (HEX.test(c || "") ? c : AVATAR_COLORS.find(([k]) => k === c)?.[1] || "#2B2170");
+// initials in whichever of ink or white reads better on the chosen colour
+function inkOn(hex) {
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16)));
+  const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (L + 0.05) / 0.05 > 1.05 / (L + 0.05) ? "#141322" : "#fff";
+}
+// draws an avatar: the photo if there is one, otherwise initials on the chosen colour
+function paintAvatar(el, p = profile()) {
+  if (!el) return;
+  const hex = colorOf(p.color);
+  el.style.background = hex;
+  el.style.color = inkOn(hex);
+  el.classList.toggle("has-photo", !!p.photo);
+  el.innerHTML = p.photo ? `<img src="${p.photo}" alt="">` : esc(initialsOf(p.name));
+}
+// a photo becomes a centred 256 px square JPEG, kept in the local profile
+async function photoFrom(file) {
+  if (!file.type.startsWith("image/")) throw new Error("That file isn't an image. Choose a JPG, PNG or similar.");
+  if (file.size > 20 * 1024 * 1024) throw new Error("That image is over 20 MB. Choose a smaller one.");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("This browser can't read that image. Try a JPG or PNG.")); i.src = url; });
+    const side = Math.min(img.naturalWidth, img.naturalHeight), c = document.createElement("canvas");
+    c.width = c.height = 256;
+    c.getContext("2d").drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+    return c.toDataURL("image/jpeg", 0.85);
+  } finally { URL.revokeObjectURL(url); }
+}
 function renderAvatar() {
   const p = profile(), a = $("#avatar");
   if (!a) return;
-  a.textContent = initialsOf(p.name);
-  a.style.background = colorOf(p.color);
+  paintAvatar(a, p);
   a.classList.toggle("is-active", state.view === "profile");
   a.setAttribute("aria-label", `Your profile: ${p.name}`);
   if (state.view === "profile") a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
@@ -536,20 +568,25 @@ function renderProfile() {
     </section>
     <aside class="profile-side">
       <div class="profile-id">
-        <span class="avatar avatar-lg" style="background:${colorOf(p.color)}" aria-hidden="true">${esc(initialsOf(p.name))}</span>
-        <div><p class="profile-name">${esc(p.name)}</p><p class="profile-sub">Signs mandates with<span class="mono">${esc(shortDid(ids.user || ""))}</span></p></div>
+        <span class="avatar avatar-lg" aria-hidden="true"></span>
+        <div><p class="profile-name">${esc(p.name)}</p><p class="profile-sub">Signs mandates with<span class="mono">${esc(shortDid(ids.user || ""))}</span></p>
+          <div class="photo-actions"><label class="btn btn-ghost btn-sm">${p.photo ? "Change photo" : "Upload photo"}<input type="file" name="photo" accept="image/*" class="sr-only"></label>
+            ${p.photo ? `<button type="button" class="link" data-remove-photo>Remove photo</button>` : ""}</div></div>
       </div>
       <form class="form profile-form" id="profile-form" autocomplete="off">
         <div class="sec-head"><h2>Your details</h2><span class="profile-saved" id="profile-saved" role="status" aria-live="polite"></span></div>
         <label class="field">Display name<input name="name" maxlength="40" value="${esc(p.name)}" required></label>
         <fieldset class="field fieldset"><legend>Avatar colour</legend>
-          <div class="swatches">${AVATAR_COLORS.map(([k, hex]) => `<label class="swatch"><input type="radio" name="color" value="${k}" ${k === p.color ? "checked" : ""}><span style="--c:${hex}"></span><b class="sr-only">${titleCase(k)}</b></label>`).join("")}</div>
+          <div class="swatches">${AVATAR_COLORS.map(([k, hex]) => `<label class="swatch"><input type="radio" name="color" value="${k}" ${k === p.color ? "checked" : ""}><span style="--c:${hex}"></span><b class="sr-only">${titleCase(k)}</b></label>`).join("")}
+            <label class="swatch swatch-any ${HEX.test(p.color) ? "is-on" : ""}" title="Any colour"><input type="color" name="custom-color" value="${colorOf(p.color)}" aria-label="Pick any colour"><span style="--c:${colorOf(p.color)}"></span></label>
+            <label class="hex-field"><span class="sr-only">Colour code</span><input name="hex" value="${colorOf(p.color).toUpperCase()}" maxlength="7" spellcheck="false" aria-label="Colour code, like #2B2170"></label></div>
         </fieldset>
         <div class="sec-head"><h2>Preferences</h2></div>
         <label class="switch"><input type="checkbox" name="motion" ${p.motion ? "checked" : ""}><span class="switch-track" aria-hidden="true"></span><span><b>Animate card art</b><small>Finishes move gently while on screen. Off shows a still picture.</small></span></label>
       </form>
       <div class="profile-later"><b>Coming later</b><p>Sign-in, email, devices and your payment setup. For now your profile is kept in this browser and nothing is sent to the server.</p></div>
     </aside></div>`;
+  paintAvatar($(".avatar-lg", el), p);
   animateFigures(el);
 }
 
@@ -1323,14 +1360,33 @@ function bind() {
       $("#v-profile .card-stage .mcard").classList.add("finish-in");
       return;
     }
+    if (t.name === "photo" && t.files?.[0]) {
+      photoFrom(t.files[0]).then((photo) => { saveProfile({ photo }); renderProfile(); $("#profile-saved").textContent = "Photo saved"; })
+        .catch((err) => toast(err.message, false));
+      return;
+    }
     if (t.form?.id === "profile-form") {
-      if (t.name === "color") saveProfile({ color: t.value });
+      const syncColor = (hex) => { $("input[name=hex]").value = hex.toUpperCase(); $("input[name=custom-color]").value = hex.toLowerCase(); $(".swatch-any span").style.setProperty("--c", hex); };
+      if (t.name === "color") { saveProfile({ color: t.value }); syncColor(colorOf(t.value)); $(".swatch-any").classList.remove("is-on"); }
+      if (t.name === "custom-color" || t.name === "hex") {
+        let v = t.value.trim(); if (!v.startsWith("#")) v = `#${v}`;
+        if (!HEX.test(v)) { toast("Use a colour code like #2B2170.", false); t.value = colorOf(profile().color).toUpperCase(); return; }
+        saveProfile({ color: v.toLowerCase() }); syncColor(v);
+        $$("#profile-form input[name=color]").forEach((r) => (r.checked = false)); $(".swatch-any").classList.add("is-on");
+      }
       if (t.name === "motion") { saveProfile({ motion: t.checked }); renderProfile(); }
       if (t.name === "name") saveProfile({ name: t.value.trim().slice(0, 40) });
-      if (t.name !== "motion") { $(".profile-id .avatar-lg").textContent = initialsOf(profile().name); $(".profile-id .avatar-lg").style.background = colorOf(profile().color); $(".profile-name").textContent = profile().name; }
+      if (t.name !== "motion") { paintAvatar($(".profile-id .avatar-lg")); $(".profile-name").textContent = profile().name; }
       const saved = $("#profile-saved"); if (saved) saved.textContent = "Saved";
     }
   });
+// the native colour picker previews live while it's open
+document.addEventListener("input", (e) => {
+  if (e.target.name !== "custom-color") return;
+  $(".swatch-any span")?.style.setProperty("--c", e.target.value);
+  const big = $(".profile-id .avatar-lg");
+  if (big && !profile().photo) { big.style.background = e.target.value; big.style.color = inkOn(e.target.value); }
+});
   document.addEventListener("submit", (e) => { if (e.target.id === "profile-form") { e.preventDefault(); e.target.querySelector("input[name=name]")?.blur(); } }, true);
 
   document.addEventListener("click", async (e) => {
@@ -1339,6 +1395,7 @@ function bind() {
     const d = t.dataset;
     if ("close" in d) return closeDrawer();
     if ("newMandate" in d) return openNewMandate();
+    if ("removePhoto" in d) { saveProfile({ photo: null }); renderProfile(); return; }
     if (d.openOrder) return openOrder(d.openOrder);
     if (d.openDenial) return openDenial(d.openDenial);
     if (d.filter) { state.activityFilter = d.filter; return renderActivity(); }
