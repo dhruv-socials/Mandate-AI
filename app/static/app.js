@@ -484,7 +484,8 @@ function mcardHTML(m, { actions = true } = {}) {
 function cardHTML(m, opts) {
   const html = mcardHTML(m, opts);
   const f = window.CardFinish?.get() || "vault";
-  if (f === "vault") return html;
+  // Vault moves too when the profile asks for animated card art: the rosette turns, light sweeps.
+  if (f === "vault") return profile().motion && !REDUCED ? html.replace('<article class="mcard spotlight"', '<article class="mcard spotlight is-animated"') : html;
   return html
     .replace('<article class="mcard spotlight"', `<article class="mcard spotlight finish-${f}${CardFinish.isLight(f) ? " is-light" : ""}" data-finish="${f}" data-seed="${esc(m.id)}"`)
     .replace(guilloche(), `<canvas class="card-art" aria-hidden="true"></canvas>`);

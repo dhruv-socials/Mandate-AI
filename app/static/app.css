@@ -373,6 +373,17 @@ main { padding: var(--s-8) var(--gutter) var(--s-12); outline: none; }
 /* the dotted and cut-paper grounds are busy: text gets a faint shadow from the ground's own hue */
 .mcard.finish-pointillist, .mcard.finish-cutpaper { text-shadow: 0 1px 2px rgba(10, 16, 50, .45); }
 
+/* Vault, animated (profile switch on, no reduced motion): the engraved rosette turns slowly,
+   a soft light crosses the card every few seconds, and the "Active" dot breathes. */
+@media (prefers-reduced-motion: no-preference) {
+  .mcard.is-animated .guilloche { animation: rosette-turn 120s linear infinite; }
+  @keyframes rosette-turn { to { transform: rotate(360deg); } }
+  .mcard.is-animated::after { opacity: 1; animation: vault-sweep 7s var(--ease-in-out) infinite; }
+  @keyframes vault-sweep { 0%, 68% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+  .mcard.is-animated .mcard-status:not(.is-revoked)::before { animation: dot-breathe 2.4s ease-in-out infinite; }
+  @keyframes dot-breathe { 50% { opacity: .35; transform: scale(.7); } }
+}
+
 /* a new finish flips the card over (reduced motion: no movement) */
 @media (prefers-reduced-motion: no-preference) {
   /* the card turns over to show its new face, as card designers in wallet apps do */
