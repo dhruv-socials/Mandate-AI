@@ -158,7 +158,10 @@ svg.i, .nav svg, .tabbar svg, .icon-btn svg, .send svg, .agent-avatar svg {
 .icon-btn { position: relative; width: 40px; height: 40px; border-radius: var(--r-sm); display: grid; place-items: center; background: var(--surface); border: 1.5px solid var(--line); text-decoration: none; }
 .icon-btn svg { width: 20px; height: 20px; }
 .bell-count { position: absolute; top: -5px; right: -5px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: var(--r-xs); background: var(--wait); color: #fff; font-size: var(--fs-xs); font-weight: 700; line-height: 19px; text-align: center; box-shadow: 0 0 0 2px #fff; }
-.avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--brand); color: #fff; font-weight: 700; font-size: var(--fs-md); }
+.avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--brand); color: #fff; font-weight: 700; font-size: var(--fs-md); text-decoration: none; flex: none; transition: box-shadow var(--dur-fast) ease, transform var(--dur-press) var(--ease-out); }
+a.avatar:active { transform: scale(.95); }
+a.avatar.is-active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--brand); }
+@media (hover: hover) and (pointer: fine) { a.avatar:hover { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--line-strong); } a.avatar.is-active:hover { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--brand); } }
 
 main { padding: var(--s-8) var(--gutter) var(--s-12); outline: none; }
 .view, .page-title { max-width: 1344px; margin: 0 auto; }
@@ -334,6 +337,97 @@ main { padding: var(--s-8) var(--gutter) var(--s-12); outline: none; }
 .mcard-sig path { fill: none; stroke: rgba(255,255,255,.85); stroke-width: 1.6; stroke-linecap: round; }
 .mcard-sig .mono { color: rgba(255,255,255,.55); font-size: var(--fs-xs); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcard-actions { display: flex; gap: var(--s-2); }
+
+/* ------------------------------------------------------------------ card finishes */
+/* Vault is the house finish (above, unchanged). The others paint live art into a canvas
+   under the card's content (card-finishes.js); each sets its own ground colour so the card
+   never flashes indigo while the art draws. Light finishes switch the text to ink. */
+.card-art { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+.mcard.finish-ink { background: #efe6d0; box-shadow: 0 18px 40px -22px rgba(90, 70, 40, .7); --spot: rgba(255, 245, 220, .55); --spot-edge: rgba(255, 235, 200, .18); }
+.mcard.finish-gilded { background: #cc9e3e; box-shadow: 0 18px 40px -22px rgba(120, 80, 15, .75); --spot: rgba(255, 244, 205, .55); --spot-edge: rgba(255, 230, 160, .18); }
+.mcard.finish-cutpaper { background: #1d4fb8; box-shadow: 0 18px 40px -22px rgba(20, 50, 130, .8); --spot: rgba(190, 215, 255, .38); --spot-edge: rgba(150, 190, 255, .12); }
+.mcard.finish-pointillist { background: #1b2260; box-shadow: 0 18px 40px -22px rgba(20, 30, 90, .8); --spot: rgba(255, 220, 160, .3); --spot-edge: rgba(240, 180, 120, .1); }
+.mcard.finish-bauhaus { background: #ebe3cf; box-shadow: 0 18px 40px -22px rgba(60, 50, 30, .6); --spot: rgba(255, 250, 235, .55); --spot-edge: rgba(255, 245, 220, .18); }
+
+.mcard.is-light { color: #1a1714; }
+.mcard.is-light :is(.mcard-label, .mcard-amount span, .meter-legend, .mcard-cats, .mcard-sig) { color: rgba(26, 23, 20, .72); }
+.mcard.is-light .mcard-limits { border-top-color: rgba(26, 23, 20, .16); }
+.mcard.is-light .mcard-limits dt, .mcard.is-light .mcard-sig .mono { color: rgba(26, 23, 20, .64); }
+.mcard.is-light .meter-legend b { color: #1a1714; }
+.mcard.is-light .meter { background: rgba(26, 23, 20, .13); }
+.mcard.is-light .meter .m-paid, .mcard.is-light .meter-legend .dot-paid { background: #0B7A53; }
+.mcard.is-light .meter .m-pending { background: repeating-linear-gradient(-45deg, #B77612 0 6px, #D9A23F 6px 12px); }
+.mcard.is-light .meter-legend .dot-pending { background: #B77612; }
+.mcard.is-light .mcard-status { background: rgba(11, 122, 83, .14); color: #0A5C3F; }
+.mcard.is-light .mcard-status.is-revoked { background: rgba(200, 40, 58, .12); color: #9E1F2E; }
+.mcard.is-light .mcard-cats .tag { background: rgba(26, 23, 20, .08); color: #1a1714; }
+.mcard.is-light .mcard-cats .tag-no { background: rgba(200, 40, 58, .12); color: #9E1F2E; text-decoration-color: rgba(158, 31, 46, .5); }
+.mcard.is-light .mcard-sig path { stroke: rgba(26, 23, 20, .8); }
+.mcard.is-light .btn-on-dark { background: rgba(255, 255, 255, .4); color: #1a1714; border-color: rgba(26, 23, 20, .3); }
+.mcard.is-light .btn-white { background: #1a1714; color: #fff; }
+.mcard.is-light ::selection { background: rgba(26, 23, 20, .18); }
+.mcard.is-light :focus-visible { outline-color: var(--focus); }
+/* the gold leaf is bright: the figure and labels take a little more weight on it */
+.mcard.finish-gilded :is(.mcard-label, .mcard-amount span, .meter-legend, .mcard-cats, .mcard-sig, .mcard-limits dt) { color: rgba(30, 18, 2, .82); }
+.mcard.finish-gilded { color: #1e1202; }
+/* the dotted and cut-paper grounds are busy: text gets a faint shadow from the ground's own hue */
+.mcard.finish-pointillist, .mcard.finish-cutpaper { text-shadow: 0 1px 2px rgba(10, 16, 50, .45); }
+
+/* a new finish flips the card over (reduced motion: no movement) */
+@media (prefers-reduced-motion: no-preference) {
+  /* the card turns over to show its new face, as card designers in wallet apps do */
+  .mcard.finish-in { animation: finish-flip 520ms var(--ease-out) both; transform-origin: center; }
+  @keyframes finish-flip { from { transform: rotateY(-88deg); opacity: .4; } 60% { opacity: 1; } to { transform: none; } }
+}
+
+/* ------------------------------------------------------------------ profile */
+/* The card leads, large and live (as wallet apps show the card while you design it);
+   who you are and your preferences sit beside it. */
+.profile-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--col-gap); align-items: start; }
+.profile-card-col { grid-column: 1 / 8; min-width: 0; display: flex; flex-direction: column; gap: var(--s-5); }
+.profile-side { grid-column: 8 / 13; min-width: 0; display: flex; flex-direction: column; gap: var(--s-6); }
+.card-stage { perspective: 1400px; }
+.profile-note { font-size: var(--fs-sm); color: var(--muted); max-width: 62ch; }
+
+.finish-list { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s-3); }
+.finish-opt { position: relative; display: flex; flex-direction: column; gap: 6px; cursor: pointer; font-size: var(--fs-sm); font-weight: 700; color: var(--muted); }
+.finish-opt em { display: block; font-style: normal; font-weight: 500; font-size: var(--fs-xs); color: var(--faint); }
+.finish-opt input { position: absolute; opacity: 0; inset: 0; cursor: pointer; margin: 0; }
+.finish-thumb { width: 100%; aspect-ratio: 1.586; border-radius: var(--r-sm); background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); transition: box-shadow var(--dur-fast) ease, transform var(--dur-press) var(--ease-out); }
+.finish-opt input:checked ~ .finish-thumb { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--brand); }
+.finish-opt input:checked ~ span { color: var(--ink); }
+.finish-opt input:focus-visible ~ .finish-thumb { outline: 2px solid var(--focus); outline-offset: 5px; }
+.finish-opt:active .finish-thumb { transform: scale(.97); }
+@media (hover: hover) and (pointer: fine) { .finish-opt:hover input:not(:checked) ~ .finish-thumb { box-shadow: 0 0 0 1px var(--line-strong); } }
+
+.profile-id { display: flex; align-items: center; gap: var(--s-4); }
+.avatar-lg { width: 72px; height: 72px; font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -0.02em; }
+.profile-name { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; overflow-wrap: anywhere; }
+.profile-sub { font-size: var(--fs-sm); color: var(--muted); }
+.profile-sub .mono { display: block; color: var(--faint); font-size: var(--fs-xs); }
+.profile-form .sec-head h2 { font-size: var(--fs-xl); }
+.profile-saved { font-size: var(--fs-sm); font-weight: 700; color: var(--ok); }
+.swatches { display: flex; gap: var(--s-3); flex-wrap: wrap; }
+.swatch { position: relative; cursor: pointer; }
+.swatch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.swatch span { display: block; width: 32px; height: 32px; border-radius: 50%; background: var(--c); transition: box-shadow var(--dur-fast) ease; }
+.swatch input:checked + span { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--c); }
+.swatch input:checked + span::after { content: ""; display: block; width: 100%; height: 100%; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4L18 8'/%3E%3C/svg%3E") center / 16px no-repeat; }
+.swatch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 5px; }
+/* a switch: the state shows by the knob's position, not colour alone */
+.switch { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: var(--s-3); align-items: start; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; width: 44px; height: 26px; margin: 0; cursor: pointer; }
+.switch-track { position: relative; width: 44px; height: 26px; border-radius: 99px; background: var(--line-strong); transition: background-color var(--dur-fast) ease; }
+.switch-track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform var(--dur-move) var(--ease-out); }
+.switch input:checked + .switch-track { background: var(--brand); }
+.switch input:checked + .switch-track::after { transform: translateX(18px); }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--focus); outline-offset: 2px; }
+.switch b { display: block; font-size: var(--fs-md); }
+.switch small { display: block; font-size: var(--fs-sm); color: var(--muted); }
+.profile-later { border: 1.5px dashed var(--line-strong); border-radius: var(--r-sm); padding: var(--s-4); font-size: var(--fs-sm); color: var(--muted); }
+.profile-later b { display: block; color: var(--ink); font-size: var(--fs-md); margin-bottom: 2px; }
+@media (max-width: 1040px) { .profile-card-col, .profile-side { grid-column: 1 / -1; } }
+@media (max-width: 860px) { .finish-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 /* onboarding */
 .onboard { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: var(--s-8); align-items: center; padding: var(--s-10); }

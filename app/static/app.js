@@ -69,6 +69,7 @@ const VIEWS = {
   activity: ["Activity", "Every purchase and every blocked attempt"],
   mandates: ["Mandates", "The signed limits your agent shops within"],
   security: ["Security", "Attack the gateway and inspect the audit log"],
+  profile: ["Profile", "Your details and how your card looks"],
 };
 
 // ------------------------------------------------------------------ formatting
@@ -478,6 +479,81 @@ function mcardHTML(m, { actions = true } = {}) {
   </article>`;
 }
 
+// The card in the finish this browser chose for it. Vault (the house indigo) is the card
+// exactly as above; any other finish swaps the guilloche for live art drawn by card-finishes.js.
+function cardHTML(m, opts) {
+  const html = mcardHTML(m, opts);
+  const f = window.CardFinish?.get() || "vault";
+  if (f === "vault") return html;
+  return html
+    .replace('<article class="mcard spotlight"', `<article class="mcard spotlight finish-${f}${CardFinish.isLight(f) ? " is-light" : ""}" data-finish="${f}" data-seed="${esc(m.id)}"`)
+    .replace(guilloche(), `<canvas class="card-art" aria-hidden="true"></canvas>`);
+}
+
+// ------------------------------------------------------------------ profile
+// A simple local profile: a display name, an avatar colour and how the card looks. It lives in
+// this browser; accounts, sign-in and email come later (see the roadmap).
+const AVATAR_COLORS = [["indigo", "#2B2170"], ["graphite", "#2E3138"], ["emerald", "#0B6B4A"], ["ochre", "#9A5B0B"], ["crimson", "#A3243A"], ["teal", "#0E6170"]];
+function profile() {
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem("mandate.profile") || "{}"); } catch { /* private mode */ }
+  return { name: (p.name || "").trim() || "Demo shopper", color: AVATAR_COLORS.some(([c]) => c === p.color) ? p.color : "indigo", motion: p.motion !== false };
+}
+function saveProfile(patch) {
+  const p = { ...profile(), ...patch };
+  try { localStorage.setItem("mandate.profile", JSON.stringify(p)); } catch { /* private mode */ }
+  renderAvatar();
+  return p;
+}
+const initialsOf = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+const colorOf = (c) => AVATAR_COLORS.find(([k]) => k === c)?.[1] || "#2B2170";
+function renderAvatar() {
+  const p = profile(), a = $("#avatar");
+  if (!a) return;
+  a.textContent = initialsOf(p.name);
+  a.style.background = colorOf(p.color);
+  a.classList.toggle("is-active", state.view === "profile");
+  a.setAttribute("aria-label", `Your profile: ${p.name}`);
+  if (state.view === "profile") a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+}
+
+function finishPickerHTML(m) {
+  const cur = window.CardFinish?.get() || "vault";
+  return `<div class="finish-list" role="radiogroup" aria-label="Card finish">${(window.CardFinish?.list || []).map((f) => `
+      <label class="finish-opt"><input type="radio" name="card-finish" value="${f.id}" ${f.id === cur ? "checked" : ""}>
+        <canvas class="finish-thumb" data-thumb="${f.id}" data-seed="${esc(m?.id || "mandate")}" aria-hidden="true"></canvas><span>${esc(f.name)}${f.id === "vault" ? " <em>Signature</em>" : ""}</span></label>`).join("")}
+    </div>`;
+}
+
+function renderProfile() {
+  const el = $("#v-profile"), p = profile(), m = currentMandate(), ids = state.config.identities || {};
+  el.innerHTML = `<div class="profile-grid">
+    <section class="profile-card-col" aria-labelledby="design-title">
+      <div class="sec-head"><h2 id="design-title">Card design</h2></div>
+      <div class="card-stage">${m ? cardHTML(m, { actions: false }) : `<div class="empty-state is-compact">${icon("mandates")}<h3>No card yet</h3><p>Sign a mandate to get your card.</p><button class="btn btn-primary" data-new-mandate>${icon("plus")}New mandate</button></div>`}</div>
+      ${finishPickerHTML(m)}
+      <p class="profile-note">Vault is the signature Mandate card. Your finish applies to all your mandate cards, and each is drawn from its mandate's id, so no two look the same.</p>
+    </section>
+    <aside class="profile-side">
+      <div class="profile-id">
+        <span class="avatar avatar-lg" style="background:${colorOf(p.color)}" aria-hidden="true">${esc(initialsOf(p.name))}</span>
+        <div><p class="profile-name">${esc(p.name)}</p><p class="profile-sub">Signs mandates with<span class="mono">${esc(shortDid(ids.user || ""))}</span></p></div>
+      </div>
+      <form class="form profile-form" id="profile-form" autocomplete="off">
+        <div class="sec-head"><h2>Your details</h2><span class="profile-saved" id="profile-saved" role="status" aria-live="polite"></span></div>
+        <label class="field">Display name<input name="name" maxlength="40" value="${esc(p.name)}" required></label>
+        <fieldset class="field fieldset"><legend>Avatar colour</legend>
+          <div class="swatches">${AVATAR_COLORS.map(([k, hex]) => `<label class="swatch"><input type="radio" name="color" value="${k}" ${k === p.color ? "checked" : ""}><span style="--c:${hex}"></span><b class="sr-only">${titleCase(k)}</b></label>`).join("")}</div>
+        </fieldset>
+        <div class="sec-head"><h2>Preferences</h2></div>
+        <label class="switch"><input type="checkbox" name="motion" ${p.motion ? "checked" : ""}><span class="switch-track" aria-hidden="true"></span><span><b>Animate card art</b><small>Finishes move gently while on screen. Off shows a still picture.</small></span></label>
+      </form>
+      <div class="profile-later"><b>Coming later</b><p>Sign-in, email, devices and your payment setup. For now your profile is kept in this browser and nothing is sent to the server.</p></div>
+    </aside></div>`;
+  animateFigures(el);
+}
+
+
 // ------------------------------------------------------------------ views
 function renderHome() {
   const el = $("#v-home");
@@ -503,7 +579,7 @@ function renderHome() {
 
   el.innerHTML = `<div class="home-grid">
     <div class="home-main">
-      ${mcardHTML(m)}
+      ${cardHTML(m)}
       <form class="ask" id="home-ask">
         <span class="agent-avatar">${icon("agent")}</span>
         <input name="q" placeholder="Ask your agent to buy something…" aria-label="Ask your agent" autocomplete="off">
@@ -604,7 +680,7 @@ function renderMandates() {
   const active = m.budget.status === "active";
   const ids = state.config.identities;
   el.innerHTML = `<div class="home-grid">
-    <div class="home-main">${mcardHTML(m, { actions: false })}</div>
+    <div class="home-main">${cardHTML(m, { actions: false })}</div>
     <section class="home-needs record" aria-labelledby="record-title">
       <div class="sec-head"><h2 id="record-title">The signed record</h2><button class="btn btn-primary btn-sm" data-new-mandate>${icon("plus")}New mandate</button></div>
       <dl class="kv leaders">
@@ -1117,6 +1193,7 @@ function renderNav() {
 // Moves a .slide-pill under the selected item. The first placement (and every one under
 // reduced motion) is instant; after that the CSS transition makes it slide.
 function slidePill(pill, target) {
+  if (pill) pill.style.opacity = target ? "" : "0"; // no item is current (e.g. Profile): no underline
   if (!pill || !target || !target.offsetParent) return; // hidden (mobile sidebar, inactive view)
   const instant = REDUCED || !pill.dataset.placed;
   if (instant) pill.style.transition = "none";
@@ -1146,7 +1223,7 @@ function renderEnv() {
 // ------------------------------------------------------------------ routing and refresh
 function renderView() {
   if (!state.data) return;
-  ({ home: renderHome, approvals: renderApprovals, activity: renderActivity, mandates: renderMandates, security: renderSecurity, agent: renderAgentChrome })[state.view]?.();
+  ({ home: renderHome, approvals: renderApprovals, activity: renderActivity, mandates: renderMandates, security: renderSecurity, profile: renderProfile, agent: renderAgentChrome })[state.view]?.();
 }
 
 function route() {
@@ -1160,6 +1237,7 @@ function route() {
   $("#page-sub").textContent = sub;
   document.title = `${title} · Mandate`;
   renderNav();
+  renderAvatar();
   renderView();
   if (v === "agent") placeSegThumb();
   if (changed && v !== "agent") window.scrollTo(0, 0);
@@ -1233,6 +1311,27 @@ function bind() {
       card.style.setProperty("--my", `${e.clientY - r.top}px`);
     });
   }, { passive: true });
+
+  // Profile: a new finish flips the card over to its new face; details save as you go.
+  document.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.name === "card-finish") {
+      CardFinish.set(t.value);
+      const m = currentMandate(), card = $("#v-profile .card-stage .mcard");
+      if (!m || !card) return;
+      card.outerHTML = cardHTML(m, { actions: false });
+      $("#v-profile .card-stage .mcard").classList.add("finish-in");
+      return;
+    }
+    if (t.form?.id === "profile-form") {
+      if (t.name === "color") saveProfile({ color: t.value });
+      if (t.name === "motion") { saveProfile({ motion: t.checked }); renderProfile(); }
+      if (t.name === "name") saveProfile({ name: t.value.trim().slice(0, 40) });
+      if (t.name !== "motion") { $(".profile-id .avatar-lg").textContent = initialsOf(profile().name); $(".profile-id .avatar-lg").style.background = colorOf(profile().color); $(".profile-name").textContent = profile().name; }
+      const saved = $("#profile-saved"); if (saved) saved.textContent = "Saved";
+    }
+  });
+  document.addEventListener("submit", (e) => { if (e.target.id === "profile-form") { e.preventDefault(); e.target.querySelector("input[name=name]")?.blur(); } }, true);
 
   document.addEventListener("click", async (e) => {
     const t = e.target.closest("button, a, [data-open-order], [data-open-denial]");

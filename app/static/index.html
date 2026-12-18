@@ -27,7 +27,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
           <span class="bell-count" id="bell-count" hidden></span>
         </a>
-        <span class="avatar" title="Demo shopper" aria-label="Demo shopper">DS</span>
+        <a href="#/profile" class="avatar" id="avatar" aria-label="Your profile">DS</a>
       </div>
     </header>
 
@@ -85,6 +85,7 @@
         <section class="view" data-view="activity" id="v-activity" hidden></section>
         <section class="view" data-view="mandates" id="v-mandates" hidden></section>
         <section class="view" data-view="security" id="v-security" hidden></section>
+        <section class="view" data-view="profile" id="v-profile" hidden></section>
       </main>
       <footer class="env-foot" id="env-card"></footer>
     </div>
@@ -95,6 +96,7 @@
   <div class="scrim" id="scrim" hidden></div>
   <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden></div>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <script src="/static/card-finishes.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>
 </html>
