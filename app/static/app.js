@@ -346,10 +346,17 @@ const currentMandate = () => mandates().find((m) => m.id === state.mandateId) ||
 const pendingOrders = () => (state.data?.orders || []).filter((o) => o.status === "awaiting_approval");
 const constraintsOf = (mandateId) => mandates().find((m) => m.id === mandateId)?.constraints;
 
+// A mandate and every earlier version of it (each new version names the one it replaced).
+function versionsOf(mandateId) {
+  const ids = new Set();
+  for (let id = mandateId; id && !ids.has(id); id = mandates().find((x) => x.id === id)?.supersedes) ids.add(id);
+  return ids;
+}
 function activityItems(mandateId) {
-  const orders = (state.data?.orders || []).filter((o) => !mandateId || o.mandate_id === mandateId)
+  const ids = mandateId ? versionsOf(mandateId) : null;
+  const orders = (state.data?.orders || []).filter((o) => !ids || ids.has(o.mandate_id))
     .map((o) => ({ kind: "order", ts: o.created_at, ...o }));
-  const denials = (state.data?.denials || []).filter((d) => !mandateId || d.mandate_id === mandateId)
+  const denials = (state.data?.denials || []).filter((d) => !ids || ids.has(d.mandate_id))
     .map((d) => ({ kind: "denial", ...d }));
   return [...orders, ...denials].sort((a, b) => new Date(b.ts) - new Date(a.ts));
 }
@@ -448,17 +455,23 @@ function guilloche() {
   return `<svg class="guilloche" viewBox="0 0 440 440" aria-hidden="true">${rings.join("")}</svg>`;
 }
 
+// A weekly or monthly budget says so wherever the amount left is shown.
+const PERIOD_WORD = { week: " this week", month: " this month" };
+const PERIOD_LABEL = { once: "One budget", week: "Every week", month: "Every month" };
+const resetDay = (ts) => new Date(ts).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+
 function mcardHTML(m, { actions = true } = {}) {
   const c = m.constraints, b = m.budget;
   const total = Number(b.total_max), paid = Number(b.captured), pending = Math.max(Number(b.committed) - paid, 0);
   const active = b.status === "active";
+  const statusWord = active ? "Active" : b.status === "superseded" ? "Replaced" : "Revoked";
   return `<article class="mcard spotlight" aria-label="Your spending mandate">
     ${guilloche()}
     <div class="mcard-top">
-      <div><p class="mcard-label">Spending mandate</p><p class="mcard-desc">${esc(m.description)}</p></div>
-      <span class="mcard-status ${active ? "" : "is-revoked"}"><span class="status-seal" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9.2"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(0 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(30 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(60 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(90 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(120 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(150 10 10)"/></svg></span>${active ? "Active" : "Revoked"}</span>
+      <div><p class="mcard-label">Spending mandate${m.version > 1 ? `<span class="mcard-ver">v${m.version}</span>` : ""}</p><p class="mcard-desc">${esc(m.description)}</p></div>
+      <span class="mcard-status ${active ? "" : "is-revoked"}"><span class="status-seal" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9.2"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(0 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(30 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(60 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(90 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(120 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(150 10 10)"/></svg></span>${statusWord}</span>
     </div>
-    <div class="mcard-amount"><strong data-count="card-left:${esc(m.id)}" data-to="${Number(b.remaining)}">${money(b.remaining)}</strong><span>left of ${money(total)}</span></div>
+    <div class="mcard-amount"><strong data-count="card-left:${esc(m.id)}" data-to="${Number(b.remaining)}">${money(b.remaining)}</strong><span>left of ${money(total)}${PERIOD_WORD[b.period] || ""}</span></div>
     <div class="meter" role="img" aria-label="${money(b.committed)} of ${money(total)} used">
       <span class="m-pending" data-w="card-pending:${esc(m.id)}" style="--w:${frac(paid + pending, total)}"></span>
       <span class="m-paid" data-w="card-paid:${esc(m.id)}" style="--w:${frac(paid, total)}"></span>
@@ -466,6 +479,7 @@ function mcardHTML(m, { actions = true } = {}) {
     <div class="meter-legend">
       <span><i class="dot-paid"></i>Paid <b data-count="card-paid:${esc(m.id)}" data-to="${paid}">${money(paid)}</b></span>
       <span><i class="dot-pending"></i>Waiting for approval <b data-count="card-pending:${esc(m.id)}" data-to="${pending}">${money(pending)}</b></span>
+      ${b.resets_at ? `<span class="m-reset">Refills ${resetDay(b.resets_at)}</span>` : ""}
     </div>
     <dl class="mcard-limits">
       <div><dt>Per purchase</dt><dd>${money(c.per_txn_max)}</dd></div>
@@ -792,10 +806,12 @@ function renderMandates() {
   el.innerHTML = `<div class="home-grid">
     <div class="home-main">${cardHTML(m, { actions: false })}</div>
     <section class="home-needs record" aria-labelledby="record-title">
-      <div class="sec-head"><h2 id="record-title">The signed record</h2><button class="btn btn-primary btn-sm" data-new-mandate>${icon("plus")}New mandate</button></div>
+      <div class="sec-head"><h2 id="record-title">The signed record</h2><div class="sec-actions">${active ? `<button class="btn btn-ghost btn-sm" data-amend="${m.id}">Change limits</button>` : ""}<button class="btn btn-primary btn-sm" data-new-mandate>${icon("plus")}New mandate</button></div></div>
       <dl class="kv leaders">
         <div><dt>Signed by</dt><dd>You<span class="mono">${esc(shortDid(ids.user))}</span></dd></div>
         <div><dt>Delegated to</dt><dd>Shopping agent<span class="mono">${esc(shortDid(m.agent))}</span></dd></div>
+        <div><dt>Budget</dt><dd>${money(m.constraints.total_max)}${m.budget.period === "once" ? " in total" : m.budget.period === "week" ? " every week" : " every month"}${m.budget.resets_at ? `<span class="sub">Refills ${resetDay(m.budget.resets_at)}</span>` : ""}</dd></div>
+        ${m.version > 1 ? `<div><dt>Version</dt><dd>v${m.version}<span class="sub">Replaces <span class="mono">${esc(m.supersedes)}</span></span></dd></div>` : ""}
         <div><dt>Valid until</dt><dd>${dateOf(m.valid_until)}</dd></div>
         <div><dt>Never allowed</dt><dd>${esc(m.constraints.blocked_categories.map(titleCase).join(", "))}</dd></div>
         <div><dt>Saved PayPal wallet</dt><dd>${m.budget.wallet_saved ? "Saved" : "Not saved"}</dd></div>
@@ -809,10 +825,10 @@ function renderMandates() {
       <div class="rows">${list.map((x) => {
         const b = x.budget, on = b.status === "active", current = x.id === state.mandateId, total = Number(b.total_max);
         return `<div class="mrow ${on ? "" : "is-revoked"}">${seal()}
-          <div class="row-main"><p class="row-title">${esc(x.description)}</p><p class="row-sub mono">${esc(x.id)} · expires ${dateOf(x.valid_until)}</p></div>
-          <div class="mrow-budget"><b>${money(b.remaining)}</b><span>left of ${money(total)}</span>
+          <div class="row-main"><p class="row-title">${esc(x.description)}${x.version > 1 ? ` <span class="ver-chip">v${x.version}</span>` : ""}</p><p class="row-sub mono">${esc(x.id)} · ${b.status === "superseded" ? "replaced by a newer version" : `expires ${dateOf(x.valid_until)}`}</p></div>
+          <div class="mrow-budget">${b.status === "superseded" ? `<b>${money(b.captured)}</b><span>paid under this version</span>` : `<b>${money(b.remaining)}</b><span>left of ${money(total)}${PERIOD_WORD[b.period] || ""}</span>`}
             <span class="rail-meter" aria-hidden="true"><span class="m-pending" style="--w:${frac(Number(b.committed), total)}"></span><span class="m-paid" style="--w:${frac(Number(b.captured), total)}"></span></span></div>
-          <span class="status ${on ? "st-ok" : "st-muted"}">${on ? (current ? "In use" : "Active") : "Revoked"}</span>
+          <span class="status ${on ? "st-ok" : "st-muted"}">${on ? (current ? "In use" : "Active") : b.status === "superseded" ? "Replaced" : "Revoked"}</span>
           <div class="mrow-actions">${on && !current ? `<button class="btn btn-ghost btn-sm" data-use="${x.id}">Use this mandate</button>` : ""}</div></div>`;
       }).join("")}</div></section>`;
   animateFigures(el);
@@ -1265,32 +1281,48 @@ function openDenial(seq) {
     `<button class="btn btn-ghost" data-print>${icon("print")}Print or save as PDF</button><button class="btn btn-ghost" data-close>Close</button>`);
 }
 
-function openNewMandate() {
+// The mandate form. Given a mandate, it changes that mandate's limits: the same form, prefilled,
+// signing a new version that replaces it. What was spent carries over.
+function openNewMandate(m = null) {
   const blocked = ["gift_cards", "crypto", "money_transfer", "prepaid_cards"];
   const cats = state.config.categories.filter((c) => !blocked.includes(c));
-  openDrawer("New mandate", `<form class="form" id="mandate-form">
-      <label class="field">What may the agent buy?<input name="description" required minlength="3" maxlength="300" value="Keep my kitchen stocked with groceries and household basics"></label>
+  const c = m?.constraints, b = m?.budget;
+  const v = (x, d) => esc(x ?? d);
+  const daysLeft = m ? Math.min(365, Math.max(1, Math.ceil((new Date(m.valid_until) - Date.now()) / 864e5))) : 30;
+  const allowed = c ? c.allowed_categories : ["groceries", "household"];
+  const period = c?.budget_period || "once";
+  const waitingOrders = m ? pendingOrders().filter((o) => o.mandate_id === m.id) : [];
+  const waiting = waitingOrders.length;
+  // what still counts after signing: the waiting purchases are cancelled, everything else stays
+  const carried = m ? Math.max(0, Number(b.committed) - waitingOrders.reduce((t, o) => t + Number(o.amount || 0), 0)) : 0;
+  const amendNote = m ? `<p class="callout"><b>This signs version ${(m.version || 1) + 1}.</b> ${money(carried)} already spent${PERIOD_WORD[b.period] || ""} still counts against the new budget.${waiting ? ` ${waiting === 1 ? "1 purchase" : `${waiting} purchases`} waiting for approval will be cancelled, since ${waiting === 1 ? "it was" : "they were"} checked against the old limits.` : ""}</p>`
+    : `<p class="callout">Your key signs these limits. The agent can only spend within them, and you can revoke the mandate at any time.</p>`;
+  openDrawer(m ? "Change limits" : "New mandate", `<form class="form" id="mandate-form" ${m ? `data-amend="${esc(m.id)}"` : ""}>
+      <label class="field">What may the agent buy?<input name="description" required minlength="3" maxlength="300" value="${v(m?.description, "Keep my kitchen stocked with groceries and household basics")}"></label>
       <div class="grid-2">
-        <label class="field">Total budget<span class="money-field"><input name="total_max" type="number" min="1" step="0.01" value="120" required></span></label>
-        <label class="field">Per purchase<span class="money-field"><input name="per_txn_max" type="number" min="1" step="0.01" value="60" required></span></label>
-        <label class="field">Ask me above<span class="money-field"><input name="step_up_above" type="number" min="0" step="0.01" value="40" required></span><small>You approve these on PayPal</small></label>
-        <label class="field">Max per item<input name="max_quantity_per_item" type="number" min="1" max="100" value="5" required></label>
-        <label class="field">Valid for (days)<input name="valid_days" type="number" min="1" max="365" value="30" required></label>
+        <label class="field">Budget<span class="money-field"><input name="total_max" type="number" min="1" step="0.01" value="${v(c?.total_max, "120")}" required></span></label>
+        <label class="field">Budget refills<select name="budget_period">${Object.entries(PERIOD_LABEL).map(([k, l]) => `<option value="${k}" ${k === period ? "selected" : ""}>${l === "One budget" ? "Never: one budget" : l}</option>`).join("")}</select></label>
+        <label class="field">Per purchase<span class="money-field"><input name="per_txn_max" type="number" min="1" step="0.01" value="${v(c?.per_txn_max, "60")}" required></span></label>
+        <label class="field">Ask me above<span class="money-field"><input name="step_up_above" type="number" min="0" step="0.01" value="${v(c?.step_up_above, "40")}" required></span><small>You approve these on PayPal</small></label>
+        <label class="field">Max per item<input name="max_quantity_per_item" type="number" min="1" max="100" value="${v(c?.max_quantity_per_item, "5")}" required></label>
+        <label class="field">Valid for (days)<input name="valid_days" type="number" min="1" max="365" value="${daysLeft}" required>${m ? "<small>From today</small>" : ""}</label>
       </div>
       <fieldset class="field fieldset"><legend>Allowed categories</legend>
-        <div class="toggles">${cats.map((c) => `<label class="toggle-chip"><input type="checkbox" name="cat" value="${c}" ${["groceries", "household"].includes(c) ? "checked" : ""}><span>${esc(titleCase(c))}</span></label>`).join("")}</div></fieldset>
-      <div class="never">Never allowed: ${blocked.map((b) => `<span class="chip chip-stop">${esc(titleCase(b))}</span>`).join("")}</div>
-      <p class="callout">Your key signs these limits. The agent can only spend within them, and you can revoke the mandate at any time.</p>
+        <div class="toggles">${cats.map((x) => `<label class="toggle-chip"><input type="checkbox" name="cat" value="${x}" ${allowed.includes(x) ? "checked" : ""}><span>${esc(titleCase(x))}</span></label>`).join("")}</div></fieldset>
+      <div class="never">Never allowed: ${blocked.map((x) => `<span class="chip chip-stop">${esc(titleCase(x))}</span>`).join("")}</div>
+      ${amendNote}
     </form>`,
-    `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit" form="mandate-form">Sign mandate</button>`);
+    `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit" form="mandate-form">${m ? `Sign version ${(m.version || 1) + 1}` : "Sign mandate"}</button>`);
 }
 
 async function submitMandate(form) {
   const f = new FormData(form);
   try {
-    const res = await api("/api/mandates", {
+    const amend = form.dataset.amend;
+    const res = await api(amend ? `/api/mandates/${encodeURIComponent(amend)}/amend` : "/api/mandates", {
       method: "POST",
       body: {
+        budget_period: f.get("budget_period") || "once",
         description: f.get("description"),
         total_max: f.get("total_max"),
         per_txn_max: f.get("per_txn_max"),
@@ -1303,9 +1335,9 @@ async function submitMandate(form) {
     state.mandateId = res.mandate_id;
     state.chatStarted = false;
     closeDrawer();
-    toast("Mandate signed. Your agent can shop within it.");
+    toast(amend ? `New limits signed.${res.cancelled_orders?.length ? ` ${res.cancelled_orders.length} waiting ${res.cancelled_orders.length === 1 ? "purchase was" : "purchases were"} cancelled.` : ""}` : "Mandate signed. Your agent can shop within it.");
     await refresh();
-    if (state.view !== "agent") location.hash = "#/home";
+    if (!amend && state.view !== "agent") location.hash = "#/home";
   } catch (err) {
     toast(err.message, false);
   }
@@ -1513,6 +1545,7 @@ document.addEventListener("input", (e) => {
     if ("close" in d) return closeDrawer();
     if ("print" in d) return window.print();
     if ("newMandate" in d) return openNewMandate();
+    if (d.amend && !t.form) return openNewMandate(mandates().find((x) => x.id === d.amend));
     if ("removePhoto" in d) { saveProfile({ photo: null }); renderProfile(); return; }
     if (d.openOrder) return openOrder(d.openOrder);
     if (d.openDenial) return openDenial(d.openDenial);
