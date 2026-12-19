@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Sequence
 
 from .crypto import canonical_json, sha256_hex
 from .models import utcnow
@@ -361,6 +361,12 @@ class Ledger:
             cur = self._conn.execute("UPDATE mandates SET status = 'quarantined' WHERE id = ? AND user_id IS NULL", (mandate_id,))
         return cur.rowcount == 1
 
+    def transition_mandate(self, mandate_id: str, from_status: str, to_status: str) -> bool:
+        """Change a mandate's status only if it is still `from_status` (e.g. two tabs amending at once)."""
+        with self._lock:
+            cur = self._conn.execute("UPDATE mandates SET status = ? WHERE id = ? AND status = ?", (to_status, mandate_id, from_status))
+        return cur.rowcount == 1
+
     def set_mandate_status(self, mandate_id: str, status: str) -> None:
         with self._lock:
             self._conn.execute("UPDATE mandates SET status = ? WHERE id = ?", (status, mandate_id))
@@ -370,19 +376,29 @@ class Ledger:
             self._conn.execute("UPDATE mandates SET vault_id = ? WHERE id = ?", (vault_id, mandate_id))
 
     # ---- budget & orders ---------------------------------------------
-    def committed(self, mandate_id: str, conn: sqlite3.Connection | None = None) -> Decimal:
-        conn = conn or self._conn
-        placeholders = ",".join("?" for _ in COMMITTED_STATES)
+    @staticmethod
+    def _sum(conn: sqlite3.Connection, mandate_ids: str | Sequence[str], statuses: tuple[str, ...], since: datetime | None) -> Decimal:
+        ids = [mandate_ids] if isinstance(mandate_ids, str) else list(mandate_ids)
         rows = conn.execute(
-            f"SELECT amount FROM orders WHERE mandate_id = ? AND status IN ({placeholders})",
-            (mandate_id, *COMMITTED_STATES),
+            f"SELECT amount, created_at FROM orders WHERE mandate_id IN ({','.join('?' for _ in ids)}) "
+            f"AND status IN ({','.join('?' for _ in statuses)})",
+            (*ids, *statuses),
         ).fetchall()
-        return sum((Decimal(r["amount"]) for r in rows), Decimal("0.00"))
+        # Compared as datetimes, not strings: isoformat() drops the microseconds when they are 0.
+        return sum((Decimal(r["amount"]) for r in rows if since is None or datetime.fromisoformat(r["created_at"]) >= since),
+                   Decimal("0.00"))
 
-    def captured(self, mandate_id: str) -> Decimal:
+    def committed(self, mandate_ids: str | Sequence[str], conn: sqlite3.Connection | None = None, since: datetime | None = None) -> Decimal:
+        """Money held or spent under these mandates (one, or every version of one). With `since`,
+        only orders created from then on: the current period of a weekly or monthly budget."""
+        if conn is not None:
+            return self._sum(conn, mandate_ids, COMMITTED_STATES, since)
         with self._lock:
-            rows = self._conn.execute("SELECT amount FROM orders WHERE mandate_id = ? AND status = 'captured'", (mandate_id,)).fetchall()
-        return sum((Decimal(r["amount"]) for r in rows), Decimal("0.00"))
+            return self._sum(self._conn, mandate_ids, COMMITTED_STATES, since)
+
+    def captured(self, mandate_ids: str | Sequence[str], since: datetime | None = None) -> Decimal:
+        with self._lock:
+            return self._sum(self._conn, mandate_ids, ("captured",), since)
 
     def use_nonce(self, nonce: str, conn: sqlite3.Connection) -> bool:
         """Returns False if the nonce was already used (replayed request)."""

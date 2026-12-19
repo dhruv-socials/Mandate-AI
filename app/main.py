@@ -8,6 +8,7 @@ import os
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -21,6 +22,7 @@ from .cleanup_job import CleanupJob
 from .demo_agent import SCRIPTS, ScriptedClient
 from .config import settings
 from .container import get_gateway
+from .gateway import MandateNotActive
 from .crypto import SignatureError, b64url_decode
 from .keystore import KeystoreError
 from .models import Constraints
@@ -61,6 +63,7 @@ class MandateIn(BaseModel):
     allowed_categories: list[str] = Field(default_factory=list)
     max_quantity_per_item: int = Field(default=5, ge=1, le=100)
     valid_days: int = Field(default=30, ge=1, le=365)
+    budget_period: Literal["once", "week", "month"] = "once"
 
 
 class AgentIn(BaseModel):
@@ -170,8 +173,11 @@ def state(user_id: str = Depends(current_user)) -> dict:
             "id": intent.id,
             "description": intent.description,
             "constraints": intent.constraints.model_dump(mode="json"),
+            "valid_from": intent.valid_from.isoformat(),
             "valid_until": intent.valid_until.isoformat(),
             "agent": intent.agent,
+            "supersedes": intent.supersedes,
+            "version": len(gw.lineage(intent.id)),
             "budget": gw.budget(intent.id),
         })
     visible = {m["id"] for m in mandates}
@@ -211,21 +217,38 @@ def _denials(gw, user_id: str, visible: set[str], limit: int = 100) -> list[dict
     return out
 
 
-@app.post("/api/mandates")
-def create_mandate(body: MandateIn, user_id: str = Depends(current_user)) -> dict:
+def _constraints(body: MandateIn) -> Constraints:
     if body.step_up_above > body.per_txn_max:
         raise HTTPException(422, "The step-up threshold should not exceed the per-purchase cap.")
     if body.per_txn_max > body.total_max:
         raise HTTPException(422, "The per-purchase cap cannot exceed the total budget.")
-    cons = Constraints(
+    return Constraints(
         currency=settings.currency,
         per_txn_max=body.per_txn_max,
         total_max=body.total_max,
         step_up_above=body.step_up_above,
         allowed_categories=body.allowed_categories,
         max_quantity_per_item=body.max_quantity_per_item,
+        budget_period=body.budget_period,
     )
-    return get_gateway().create_mandate(body.description, cons, valid_days=body.valid_days)
+
+
+@app.post("/api/mandates")
+def create_mandate(body: MandateIn, user_id: str = Depends(current_user)) -> dict:
+    return get_gateway().create_mandate(body.description, _constraints(body), valid_days=body.valid_days)
+
+
+@app.post("/api/mandates/{mandate_id}/amend")
+def amend_mandate(mandate_id: str, body: MandateIn, user_id: str = Depends(current_user)) -> dict:
+    """Change a mandate's limits: signs a new version linked to this one. What was spent carries over."""
+    _own_mandate(user_id, mandate_id)
+    cons = _constraints(body)
+    try:
+        return get_gateway().amend_mandate(mandate_id, body.description, cons, valid_days=body.valid_days)
+    except MandateNotActive:
+        raise HTTPException(409, "This mandate is no longer active, so its limits can't be changed.")
+    except KeyError:
+        raise HTTPException(404, "Mandate not found")
 
 
 @app.post("/api/mandates/{mandate_id}/revoke")

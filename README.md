@@ -254,7 +254,8 @@ Interactive docs at <http://localhost:8000/docs>.
 | --- | --- | --- |
 | `GET` | `/api/config` | Mode, identities (DIDs), categories, whether the agent is configured |
 | `GET` | `/api/state` | Mandates with budgets, orders, recent audit events, chain status |
-| `POST` | `/api/mandates` | Sign a new mandate |
+| `POST` | `/api/mandates` | Sign a new mandate (`budget_period`: `once`, `week` or `month`) |
+| `POST` | `/api/mandates/{id}/amend` | Change a mandate's limits: signs a new version that names the old one; spending so far carries over and purchases waiting for approval are cancelled |
 | `POST` | `/api/mandates/{id}/revoke` | Revoke a mandate; pending orders can no longer be captured |
 | `GET` | `/api/products?q=` | Search the catalog |
 | `POST` | `/api/agent/run` | Run the LLM agent on a task under a mandate |

@@ -24,7 +24,7 @@ from .crypto import Identity, SignatureError, canonical_json, sha256_hex, verify
 from .ledger import COMMITTED_STATES, Ledger
 from .models import CartMandate, Constraints, IntentMandate, PaymentMandate, PurchaseRequest, utcnow
 from .paypal import OrderResult, PayPalClient, PayPalError
-from .policy import Decision, evaluate
+from .policy import Decision, budget_window, evaluate
 
 REQUEST_MAX_AGE = timedelta(minutes=5)
 MAX_FUTURE_SKEW = timedelta(seconds=30)  # agent clocks may run slightly ahead of ours
@@ -97,6 +97,10 @@ def _decimal(v: Any) -> Decimal | None:
         return None
 
 
+class MandateNotActive(Exception):
+    """The mandate can't be changed: it was revoked or already replaced by a newer version."""
+
+
 class MandateGateway:
     def __init__(
         self,
@@ -126,7 +130,8 @@ class MandateGateway:
         self.assign_owners()
 
     # ------------------------------------------------------------------ mandates
-    def create_mandate(self, description: str, constraints: Constraints, valid_days: int = 30, agent_did: str | None = None) -> dict:
+    def create_mandate(self, description: str, constraints: Constraints, valid_days: int = 30, agent_did: str | None = None,
+                       *, supersedes: str | None = None, valid_from: datetime | None = None) -> dict:
         now = utcnow()
         intent = IntentMandate(
             id="im_" + uuid.uuid4().hex[:16],
@@ -134,13 +139,57 @@ class MandateGateway:
             agent=agent_did or self.agent.did,
             description=description,
             constraints=constraints,
-            valid_from=now,
+            valid_from=valid_from or now,
             valid_until=now + timedelta(days=valid_days),
+            supersedes=supersedes,
         )
         jws = self.user.sign(intent.model_dump(mode="json"))
         self.ledger.save_mandate(intent.id, jws, user_id=self.user_id, issuer_did=intent.issuer, agent_did=intent.agent)
         self.ledger.append_event("mandate.signed", {"intent": intent.model_dump(mode="json"), "intent_hash": sha256_hex(jws)}, intent.id)
         return {"mandate_id": intent.id, "jws": jws, "intent": intent.model_dump(mode="json")}
+
+    def amend_mandate(self, mandate_id: str, description: str, constraints: Constraints, valid_days: int = 30) -> dict:
+        """Change a mandate's limits: sign a new version that names the old one, and retire the old.
+
+        Spending under earlier versions still counts against the new one (see lineage), and the
+        new version keeps the old start date, so a weekly or monthly budget keeps its periods:
+        changing limits can never be used to reset what has been spent. Purchases still waiting
+        for approval under the old version are cancelled, since they were checked against limits
+        that no longer apply.
+        """
+        old, _ = self.load_intent(mandate_id)
+        if not self.ledger.transition_mandate(mandate_id, "active", "superseded"):
+            raise MandateNotActive(mandate_id)
+        try:
+            new = self.create_mandate(description, constraints, valid_days, agent_did=old.agent,
+                                      supersedes=mandate_id, valid_from=old.valid_from)
+        except Exception:
+            self.ledger.transition_mandate(mandate_id, "superseded", "active")
+            raise
+        cancelled = [o["paypal_order_id"] for o in self.ledger.orders_in_status(("awaiting_approval",))
+                     if o["mandate_id"] == mandate_id and o["paypal_order_id"]]
+        for order_id in cancelled:
+            self.cancel(order_id)
+        self.ledger.append_event("mandate.amended", {"from": mandate_id, "to": new["mandate_id"], "cancelled_orders": cancelled},
+                                 new["mandate_id"])
+        return {**new, "supersedes": mandate_id, "cancelled_orders": cancelled}
+
+    def lineage(self, mandate_id: str) -> list[str]:
+        """This mandate and every earlier version of it, newest first.
+
+        Each link comes from a verified, signed `supersedes`; the walk stops at a version that
+        is missing or doesn't verify. Including more versions only ever counts more spending.
+        """
+        ids: list[str] = []
+        current: str | None = mandate_id
+        while current and current not in ids and len(ids) < 100:
+            ids.append(current)
+            try:
+                intent, _ = self.load_intent(current)
+            except (KeyError, SignatureError):
+                break
+            current = intent.supersedes
+        return ids
 
     def revoke_mandate(self, mandate_id: str) -> dict:
         row = self.ledger.get_mandate(mandate_id)
@@ -208,9 +257,12 @@ class MandateGateway:
         return counts
 
     def budget(self, mandate_id: str) -> dict:
+        """What's left. For a weekly or monthly budget the figures cover the current period only."""
         intent, row = self.load_intent(mandate_id)
-        committed = self.ledger.committed(mandate_id)
-        captured = self.ledger.captured(mandate_id)
+        ids = self.lineage(mandate_id)
+        start, end = budget_window(intent, utcnow())
+        committed = self.ledger.committed(ids, since=start)
+        captured = self.ledger.captured(ids, since=start)
         total = intent.constraints.total_max
         return {
             "total_max": str(total),
@@ -219,6 +271,9 @@ class MandateGateway:
             "remaining": str(max(total - committed, Decimal("0.00"))),
             "status": row["status"],
             "wallet_saved": bool(row["vault_id"]),
+            "period": intent.constraints.budget_period,
+            "period_start": start.isoformat() if start else None,
+            "resets_at": end.isoformat() if end else None,
         }
 
     # ------------------------------------------------------------------ agent side
@@ -267,6 +322,8 @@ class MandateGateway:
             return reject("mandate.unknown", f"No mandate {mandate_id}.")
         except SignatureError as exc:
             return reject("mandate.signature", f"Mandate signature invalid: {exc}")
+        if row["status"] == "superseded":
+            return reject("mandate.superseded", "This mandate was replaced by a newer version with different limits.")
         if row["status"] != "active":
             return reject("mandate.revoked", f"Mandate is {row['status']}.")
         if agent_did != intent.agent:
@@ -287,6 +344,11 @@ class MandateGateway:
             return reject("product.unknown", f"Unknown product {req.product_id}.")
         except SignatureError as exc:
             return reject("cart.signature", f"Cart is not signed by the merchant: {exc}")
+
+        # Every version of this mandate, and the current budget period: worked out before the
+        # transaction, since both come from signed, unchanging records.
+        versions = self.lineage(mandate_id)
+        period_start, _ = budget_window(intent, now)
 
         intent_hash = sha256_hex(row["jws"])
         cart_hash = sha256_hex(cart_jws)
@@ -314,7 +376,7 @@ class MandateGateway:
             if not self.ledger.use_nonce(f"{agent_did}|{req.nonce}", conn):
                 decision = Decision("deny", ["Request nonce already used (replayed request)."], ["request.replay"])
             else:
-                committed = self.ledger.committed(mandate_id, conn)
+                committed = self.ledger.committed(versions, conn, since=period_start)
                 decision = evaluate(intent, cart, committed, now)
             if decision.outcome == "deny":
                 self.ledger.append_event("purchase.denied", {

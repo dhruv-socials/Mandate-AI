@@ -29,6 +29,9 @@ class Constraints(BaseModel):
     blocked_categories: list[str] = Field(default_factory=lambda: list(DEFAULT_BLOCKED_CATEGORIES))
     allowed_merchants: list[str] = Field(default_factory=list, description="Empty means any merchant")
     max_quantity_per_item: int = Field(default=5, ge=1)
+    # "once": total_max is the whole budget. "week" / "month": total_max is per period, counted
+    # from valid_from, so the budget refills at the start of each period.
+    budget_period: Literal["once", "week", "month"] = "once"
 
     @field_validator("per_txn_max", "total_max", "step_up_above")
     @classmethod
@@ -45,6 +48,9 @@ class IntentMandate(BaseModel):
     constraints: Constraints
     valid_from: datetime
     valid_until: datetime
+    # Set when this mandate is a new version of an earlier one (changed limits). Signed, so the
+    # link is provable; spending under every earlier version counts against this one's budget.
+    supersedes: str | None = None
 
 
 class CartItem(BaseModel):
