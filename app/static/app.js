@@ -452,7 +452,7 @@ function mcardHTML(m, { actions = true } = {}) {
     ${guilloche()}
     <div class="mcard-top">
       <div><p class="mcard-label">Spending mandate</p><p class="mcard-desc">${esc(m.description)}</p></div>
-      <span class="mcard-status ${active ? "" : "is-revoked"}">${active ? "Active" : "Revoked"}</span>
+      <span class="mcard-status ${active ? "" : "is-revoked"}"><span class="status-seal" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9.2"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(0 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(30 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(60 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(90 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(120 10 10)"/><ellipse cx="10" cy="10" rx="6.6" ry="2.6" transform="rotate(150 10 10)"/></svg></span>${active ? "Active" : "Revoked"}</span>
     </div>
     <div class="mcard-amount"><strong data-count="card-left:${esc(m.id)}" data-to="${Number(b.remaining)}">${money(b.remaining)}</strong><span>left of ${money(total)}</span></div>
     <div class="meter" role="img" aria-label="${money(b.committed)} of ${money(total)} used">
@@ -484,10 +484,11 @@ function mcardHTML(m, { actions = true } = {}) {
 function cardHTML(m, opts) {
   const html = mcardHTML(m, opts);
   const f = window.CardFinish?.get() || "vault";
-  // Vault moves too when the profile asks for animated card art: the rosette turns, light sweeps.
-  if (f === "vault") return profile().motion && !REDUCED ? html.replace('<article class="mcard spotlight"', '<article class="mcard spotlight is-animated"') : html;
+  // With animated card art on, every finish's status seal turns; Vault's rosette and light sweep move too.
+  const anim = profile().motion && !REDUCED ? " is-animated" : "";
+  if (f === "vault") return html.replace('<article class="mcard spotlight"', `<article class="mcard spotlight${anim}"`);
   return html
-    .replace('<article class="mcard spotlight"', `<article class="mcard spotlight finish-${f}${CardFinish.isLight(f) ? " is-light" : ""}" data-finish="${f}" data-seed="${esc(m.id)}"`)
+    .replace('<article class="mcard spotlight"', `<article class="mcard spotlight${anim} finish-${f}${CardFinish.isLight(f) ? " is-light" : ""}" data-finish="${f}" data-seed="${esc(m.id)}"`)
     .replace(guilloche(), `<canvas class="card-art" aria-hidden="true"></canvas>`);
 }
 
