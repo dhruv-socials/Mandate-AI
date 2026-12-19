@@ -321,7 +321,7 @@ function verdictHTML(r, { productId, name, quantity } = {}) {
   const title = r.product || name || productId;
   const canApprove = r.approve_url && (r.status === "awaiting_approval" || r.status === "step_up_required");
   const action = canApprove
-    ? `<a class="btn btn-paypal btn-sm" href="${esc(r.approve_url)}">Approve on PayPal</a>`
+    ? `<a class="btn btn-paypal btn-sm" href="${esc(r.approve_url)}" data-approve="${esc(r.order_id || "")}">Review and approve</a>`
     : r.status === "captured" && r.order_id
       ? `<button class="link" data-open-order="${esc(r.order_id)}">View receipt</button>`
       : r.status === "denied" ? `<span class="verdict-note">Never reached PayPal</span>` : "";
@@ -391,7 +391,7 @@ function needHTML(it) {
       <p class="need-sub">${checkMarks(checkStates(it))}<span>${esc(merchantOf(it.product_id) || titleCase(it.category))}${esc(why)}</span></p></div>
     <span class="need-amt">${money(it.amount, it.currency)}</span>
     <div class="need-actions"><button class="btn btn-ghost btn-sm" data-decline="${esc(it.paypal_order_id)}">Decline</button>
-      <a class="btn btn-paypal btn-sm" href="${esc(it.approve_url)}">Approve on PayPal</a></div></div>`;
+      <a class="btn btn-paypal btn-sm" href="${esc(it.approve_url)}" data-approve="${esc(it.paypal_order_id)}">Approve</a></div></div>`;
 }
 
 // The four checks, explained once, with what each has stopped under this mandate.
@@ -649,7 +649,7 @@ function apprHTML(o) {
       <p class="need-sub">${checkMarks(checkStates(o))}<span>${esc(why)}</span></p></div>
     <span class="appr-amt">${money(o.amount, o.currency)}</span>
     <div class="appr-actions"><button class="btn btn-ghost" data-decline="${esc(o.paypal_order_id)}">Decline</button>
-      <a class="btn btn-paypal" href="${esc(o.approve_url)}">Approve on PayPal</a></div></article>`;
+      <a class="btn btn-paypal" href="${esc(o.approve_url)}" data-approve="${esc(o.paypal_order_id)}">Review and approve</a></div></article>`;
 }
 
 function renderApprovals() {
@@ -1142,9 +1142,36 @@ async function openOrder(orderId) {
     <p class="callout">${ev.audit_chain.valid ? "<b>Audit log verified.</b> This bundle can be checked offline with the public keys above." : "<b>Audit log check failed.</b>"}
       <br><a class="link" href="/api/evidence/${encodeURIComponent(orderId)}" download="evidence-${esc(orderId)}.json">Download evidence file</a></p>`;
   const foot = (order?.status === "awaiting_approval" && order.approve_url
-      ? `<button class="btn btn-ghost" data-decline="${esc(orderId)}">Decline</button><a class="btn btn-paypal" href="${esc(order.approve_url)}">Approve on PayPal</a>`
+      ? `<button class="btn btn-ghost" data-decline="${esc(orderId)}">Decline</button><a class="btn btn-paypal" href="${esc(order.approve_url)}" data-approve="${esc(orderId)}">Review and approve</a>`
       : `<button class="btn btn-ghost" data-close>Close</button>`);
   openDrawer("Payment details", body, foot);
+}
+
+// The last look before money moves: what it is, why you're asked, what the gateway checked and
+// what's left afterwards. PayPal only opens from here.
+function openApproval(orderId) {
+  const o = (state.data?.orders || []).find((x) => x.paypal_order_id === orderId);
+  if (!o || o.status !== "awaiting_approval" || !o.approve_url) return false;
+  const m = mandates().find((x) => x.id === o.mandate_id), c = m?.constraints, b = m?.budget;
+  const store = merchantOf(o.product_id) || titleCase(o.category);
+  const why = o.step_up
+    ? `It's above the ${money(c?.step_up_above)} you asked to approve yourself.`
+    : "Your mandate allows it. Nothing is charged until you approve.";
+  openDrawer("Approve this purchase?", `
+    <div class="receipt-top">${art(o.product_id)}
+      <div class="receipt-id"><p class="receipt-name">${esc(o.product)}${o.quantity > 1 ? ` × ${o.quantity}` : ""}</p>
+        <p class="approve-store">${esc(store)}</p></div>
+      <p class="receipt-amount">${money(o.amount, o.currency)}</p></div>
+    <p class="approve-why">${icon("clock")}<span>${esc(why)}</span></p>
+    <div><p class="block-title">Gateway checks</p>${checksHTML(o, "is-boxed")}</div>
+    <dl class="kv leaders">
+      ${m ? `<div><dt>Mandate</dt><dd>${esc(m.description)}</dd></div>` : ""}
+      ${b ? `<div><dt>Left after this</dt><dd><b>${money(b.remaining)}</b> of ${money(b.total_max)}</dd></div>` : ""}
+      <div><dt>Asked</dt><dd>${dateOf(o.created_at)}, ${timeOf(o.created_at)}</dd></div>
+    </dl>
+    <p class="callout">This amount is already held from your budget. PayPal opens next to take the payment; if you decline, the hold is released.</p>`,
+    `<button class="btn btn-ghost" data-decline="${esc(orderId)}">Decline</button><a class="btn btn-paypal" href="${esc(o.approve_url)}">Continue to PayPal</a>`);
+  return true;
 }
 
 function openDenial(seq) {
@@ -1395,6 +1422,13 @@ document.addEventListener("input", (e) => {
     const t = e.target.closest("button, a, [data-open-order], [data-open-denial]");
     if (!t) return;
     const d = t.dataset;
+    if (d.approve !== undefined) {
+      e.preventDefault();
+      if (openApproval(d.approve)) return;
+      await refresh(); // a purchase the agent just made may not be in state yet
+      if (!openApproval(d.approve)) location.href = t.href;
+      return;
+    }
     if ("close" in d) return closeDrawer();
     if ("newMandate" in d) return openNewMandate();
     if ("removePhoto" in d) { saveProfile({ photo: null }); renderProfile(); return; }
