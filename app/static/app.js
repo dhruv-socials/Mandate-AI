@@ -13,6 +13,8 @@ const state = {
   view: "home",
   busy: false,
   activityFilter: "all",
+  activityQuery: "",
+  activityRange: "all",
   attacks: null,
   attackRun: null,
   chatStarted: false,
@@ -30,6 +32,8 @@ const I = {
   mandates: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 16c1.5-2 2.5-2 3 0s1.5 1 2.5-.5"/>',
   security: '<path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  download: '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>',
+  print: '<path d="M7 9V4h10v5"/><rect x="4" y="9" width="16" height="8" rx="2"/><path d="M7 14h10v6H7z"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   cart: '<path d="M6 6h15l-1.5 9h-12z"/><path d="M6 6 5 3H2"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>',
   wallet: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14h2"/>',
@@ -671,38 +675,105 @@ function renderApprovals() {
     </aside></div>`;
 }
 
+// Activity: a statement you can filter, search, narrow by date and export.
+const ACT_RANGES = [["all", "All time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["month", "This month"]];
+const ACT_FILTERS = {
+  all: () => true,
+  paid: (i) => i.kind === "order" && i.status === "captured",
+  waiting: (i) => i.kind === "order" && i.status === "awaiting_approval",
+  blocked: (i) => i.kind === "denial",
+  declined: (i) => i.kind === "order" && ["cancelled", "failed", "expired"].includes(i.status),
+};
+function inRange(ts, range) {
+  if (range === "all") return true;
+  const t = new Date(ts), now = new Date();
+  if (range === "month") return t.getFullYear() === now.getFullYear() && t.getMonth() === now.getMonth();
+  return now - t <= Number(range) * 864e5;
+}
+const catOf = (it) => it.category || state.products.get(it.product_id)?.category || "";
+const storeOf = (it) => merchantOf(it.product_id) || titleCase(catOf(it));
+function searchable(it) {
+  const q = state.activityQuery.trim().toLowerCase();
+  if (!q) return true;
+  return [it.product, storeOf(it), catOf(it), it.kind === "denial" ? shortReason(it) : ""]
+    .some((v) => String(v || "").toLowerCase().includes(q));
+}
+// What the statement shows right now: search and period first, then the status tab.
+function activityShown() {
+  const base = activityItems(null).filter((it) => inRange(it.ts, state.activityRange) && searchable(it));
+  return { base, items: base.filter(ACT_FILTERS[state.activityFilter] || ACT_FILTERS.all) };
+}
+
 function renderActivity() {
-  const all = activityItems(null);
-  const f = state.activityFilter;
-  const match = (it) => f === "all"
-    || (f === "paid" && it.kind === "order" && it.status === "captured")
-    || (f === "waiting" && it.kind === "order" && it.status === "awaiting_approval")
-    || (f === "blocked" && it.kind === "denial")
-    || (f === "declined" && it.kind === "order" && (it.status === "cancelled" || it.status === "failed" || it.status === "expired"));
-  const items = all.filter(match);
+  const el = $("#v-activity");
+  // The toolbar is drawn once, so the search box keeps focus while the list below redraws.
+  if (!$("#act-list", el)) {
+    el.innerHTML = `<div class="act-tools">
+        <div class="filters" role="tablist" aria-label="Filter activity" id="act-tabs"></div>
+        <div class="act-search">
+          <label class="act-q"><span class="sr-only">Search activity</span>${icon("search")}<input id="act-q" type="search" placeholder="Search item or store" autocomplete="off" value="${esc(state.activityQuery)}"></label>
+          <label class="act-range"><span class="sr-only">Period</span><select id="act-range">${ACT_RANGES.map(([v, l]) => `<option value="${v}" ${v === state.activityRange ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          <button class="btn btn-ghost btn-sm" id="act-export" type="button">${icon("download")}Export CSV</button>
+        </div></div>
+      <p class="act-count" id="act-count" role="status" aria-live="polite"></p>
+      <div id="act-list"></div>`;
+  }
+  const f = state.activityFilter, { base, items } = activityShown();
+  const narrowed = Boolean(state.activityQuery.trim()) || state.activityRange !== "all";
+  $("#act-tabs", el).innerHTML = [["all", "All"], ["paid", "Paid"], ["waiting", "Waiting"], ["blocked", "Blocked"], ["declined", "Declined"]].map(([id, label]) => {
+    const n = base.filter(ACT_FILTERS[id]).length;
+    return `<button class="filter ${f === id ? "is-active" : ""}" data-filter="${id}" role="tab" aria-selected="${f === id}">${label}${n ? ` <span class="filter-n">${n}</span>` : ""}</button>`;
+  }).join("");
+  $("#act-export", el).disabled = !items.length;
+  $("#act-count", el).textContent = narrowed ? `${items.length} ${items.length === 1 ? "result" : "results"}` : "";
   const groups = [];
   for (const it of items) {
     const label = dayLabel(it.ts);
     if (!groups.length || groups.at(-1).label !== label) groups.push({ label, items: [] });
     groups.at(-1).items.push(it);
   }
-  const count = (fn) => all.filter(fn).length;
-  const filters = [
-    ["all", "All", all.length],
-    ["paid", "Paid", count((i) => i.kind === "order" && i.status === "captured")],
-    ["waiting", "Waiting", count((i) => i.kind === "order" && i.status === "awaiting_approval")],
-    ["blocked", "Blocked", count((i) => i.kind === "denial")],
-    ["declined", "Declined", count((i) => i.kind === "order" && (i.status === "cancelled" || i.status === "failed" || i.status === "expired"))],
-  ];
-  const dayTotals = (items) => {
-    const spent = items.filter((i) => i.kind === "order" && ["captured", "awaiting_approval", "capturing"].includes(i.status)).reduce((t, i) => t + Number(i.amount || 0), 0);
-    const blocked = items.filter((i) => i.kind === "denial").length;
+  const dayTotals = (list) => {
+    const spent = list.filter((i) => i.kind === "order" && ["captured", "awaiting_approval", "capturing"].includes(i.status)).reduce((t, i) => t + Number(i.amount || 0), 0);
+    const blocked = list.filter((i) => i.kind === "denial").length;
     return [spent ? `${money(spent)} spent or waiting` : "", blocked ? `${blocked} blocked` : ""].filter(Boolean).join(" · ");
   };
-  $("#v-activity").innerHTML = `<div class="filters" role="tablist" aria-label="Filter activity">${filters.map(([id, label, n]) =>
-      `<button class="filter ${f === id ? "is-active" : ""}" data-filter="${id}" role="tab" aria-selected="${f === id}">${label}${n ? ` <span class="filter-n">${n}</span>` : ""}</button>`).join("")}</div>
-    ${groups.length ? groups.map((g) => `<section class="day-group"><div class="sec-head day"><h2>${esc(g.label)}</h2><span>${dayTotals(g.items)}</span></div><div class="rows">${g.items.map(rowHTML).join("")}</div></section>`).join("")
-      : `<div class="empty-state">${icon("activity")}<h3>Nothing here yet</h3><p>${f === "all" ? "Purchases and blocked attempts appear here as your agent shops." : "Nothing matches this filter. Choose All to see everything."}</p></div>`}`;
+  const q = state.activityQuery.trim();
+  const empty = narrowed
+    ? `<h3>No matches</h3><p>${q ? `Nothing in this period matches “${esc(q)}”.` : "Nothing in this period."} Try another word or a longer period.</p>`
+    : `<h3>Nothing here yet</h3><p>${f === "all" ? "Purchases and blocked attempts appear here as your agent shops." : "Nothing matches this filter. Choose All to see everything."}</p>`;
+  $("#act-list", el).innerHTML = groups.length
+    ? groups.map((g) => `<section class="day-group"><div class="sec-head day"><h2>${esc(g.label)}</h2><span>${dayTotals(g.items)}</span></div><div class="rows">${g.items.map(rowHTML).join("")}</div></section>`).join("")
+    : `<div class="empty-state">${icon(narrowed ? "search" : "activity")}${empty}</div>`;
+}
+
+// The statement as a spreadsheet: exactly the rows on screen. Every cell is quoted, and a cell
+// that starts like a formula is defused so a spreadsheet shows it as text instead of running it.
+function exportActivity() {
+  const { items } = activityShown();
+  if (!items.length) return;
+  const cell = (v) => {
+    let x = String(v ?? "");
+    if (/^[=+\-@\t\r]/.test(x)) x = `'${x}`;
+    return `"${x.replace(/"/g, '""')}"`;
+  };
+  const pad = (n) => String(n).padStart(2, "0");
+  const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const head = ["Date", "Time", "Item", "Quantity", "Store", "Category", "Amount", "Currency", "Status", "Reason", "PayPal order", "Mandate"];
+  const rows = items.map((it) => {
+    const d = new Date(it.ts), denial = it.kind === "denial";
+    const status = denial ? "Blocked" : (ORDER_STATUS[it.status] || [titleCase(it.status)])[0];
+    const reason = denial ? shortReason(it) : it.step_up && it.status === "awaiting_approval" ? "Above your approval amount" : "";
+    return [day(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`, it.product, it.quantity || 1, storeOf(it), titleCase(catOf(it)),
+      it.amount ? Number(it.amount).toFixed(2) : "", it.currency || "USD", status, reason, denial ? "" : it.paypal_order_id, it.mandate_id];
+  });
+  // the byte-order mark makes Excel read the file as UTF-8
+  const csv = "\ufeff" + [head, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `mandate-activity-${day(new Date())}.csv`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast(`Exported ${items.length} ${items.length === 1 ? "row" : "rows"}.`);
 }
 
 const shortDid = (did) => shortId(did, 16, 6);
@@ -1143,9 +1214,12 @@ async function openOrder(orderId) {
       <br><a class="link" href="/api/evidence/${encodeURIComponent(orderId)}" download="evidence-${esc(orderId)}.json">Download evidence file</a></p>`;
   const foot = (order?.status === "awaiting_approval" && order.approve_url
       ? `<button class="btn btn-ghost" data-decline="${esc(orderId)}">Decline</button><a class="btn btn-paypal" href="${esc(order.approve_url)}" data-approve="${esc(orderId)}">Review and approve</a>`
-      : `<button class="btn btn-ghost" data-close>Close</button>`);
-  openDrawer("Payment details", body, foot);
+      : `<button class="btn btn-ghost" data-print>${icon("print")}Print or save as PDF</button><button class="btn btn-ghost" data-close>Close</button>`);
+  openDrawer("Payment details", printHead("Payment receipt") + body, foot);
 }
+
+// Only on paper: who issued the record and when it was printed.
+const printHead = (kind) => `<div class="print-head"><b>Mandate</b><span>${kind}</span><span>Printed ${dateOf(new Date())}, ${timeOf(new Date())}</span></div>`;
 
 // The last look before money moves: what it is, why you're asked, what the gateway checked and
 // what's left afterwards. PayPal only opens from here.
@@ -1177,7 +1251,7 @@ function openApproval(orderId) {
 function openDenial(seq) {
   const d = (state.data.denials || []).find((x) => String(x.seq) === String(seq));
   if (!d) return;
-  openDrawer("Blocked attempt", `
+  openDrawer("Blocked attempt", `${printHead("Blocked attempt")}
     <div class="receipt-top">${art(d.product_id)}
       <div class="receipt-id"><p class="receipt-name">${esc(d.product)}${d.quantity > 1 ? ` × ${d.quantity}` : ""}</p>
       <span class="receipt-checks">${checkMarks(checkStates({ kind: "denial", rules: d.rules }))}<span class="status st-stop">Blocked</span></span></div>
@@ -1188,7 +1262,7 @@ function openDenial(seq) {
     <dl class="kv leaders"><div><dt>When</dt><dd>${dateOf(d.ts)}, ${timeOf(d.ts)}</dd></div>
       <div><dt>Rules</dt><dd class="mono-lines">${d.rules.map(esc).join("<br>")}</dd></div>
       <div><dt>Mandate</dt><dd class="mono">${esc(d.mandate_id)}</dd></div></dl>`,
-    `<button class="btn btn-ghost" data-close>Close</button>`);
+    `<button class="btn btn-ghost" data-print>${icon("print")}Print or save as PDF</button><button class="btn btn-ghost" data-close>Close</button>`);
 }
 
 function openNewMandate() {
@@ -1409,6 +1483,13 @@ function bind() {
       const saved = $("#profile-saved"); if (saved) saved.textContent = "Saved";
     }
   });
+let actTimer = 0;
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "act-q") return;
+  clearTimeout(actTimer);
+  actTimer = setTimeout(() => { state.activityQuery = e.target.value; renderActivity(); }, 120);
+});
+document.addEventListener("change", (e) => { if (e.target.id === "act-range") { state.activityRange = e.target.value; renderActivity(); } });
 // the native colour picker previews live while it's open
 document.addEventListener("input", (e) => {
   if (e.target.name !== "custom-color") return;
@@ -1430,6 +1511,7 @@ document.addEventListener("input", (e) => {
       return;
     }
     if ("close" in d) return closeDrawer();
+    if ("print" in d) return window.print();
     if ("newMandate" in d) return openNewMandate();
     if ("removePhoto" in d) { saveProfile({ photo: null }); renderProfile(); return; }
     if (d.openOrder) return openOrder(d.openOrder);
@@ -1465,6 +1547,7 @@ document.addEventListener("input", (e) => {
       if (store && !$("#store-grid").children.length) loadStore();
       return;
     }
+    if (t.id === "act-export") return exportActivity();
     if (t.id === "btn-attacks") return runAttacks();
     if (t.id === "btn-verify") return verifyChain(t);
   });
