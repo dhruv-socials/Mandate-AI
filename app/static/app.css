@@ -1,6 +1,7 @@
 /* Mandate web app. Direction: one violet pigment, rounded geometric heads (Outfit) over a
    plain reading face (Onest), and the indigo card as the one dark object on the page.
-   The page is lavender paper, light throughout.
+   Light mode is light throughout, on lavender paper. Dark mode runs on midnight indigo;
+   Profile picks System, Light or Dark.
    The mandate card is frozen: its rules are kept as they were, and its tokens are pinned
    (see "the card, pinned") so nothing in the app's system reaches it. */
 
@@ -97,6 +98,34 @@
   --dur-exit: 200ms;
   --dur-sheet: 360ms;
 
+  /* the night: dark mode, on midnight indigo */
+  --night-bg: oklch(17.5% 0.05 278);
+  --night-surface: oklch(21.9% 0.06 278);
+  --night-surface-2: oklch(24.4% 0.0675 278);
+  --night-surface-3: oklch(28.9% 0.075 278);
+  --night-line: oklch(31.4% 0.075 278);
+  --night-line-strong: oklch(56% 0.13 278);
+  --night-muted: oklch(75% 0.075 278);
+  --night-faint: oklch(68% 0.08 278);
+  --night-ink: oklch(95.5% 0.025 278);
+  --night-brand: oklch(77% 0.12 292);
+  --night-brand-hover: oklch(84% 0.1 292);
+  --night-brand-soft: oklch(33% 0.08 292);
+  --night-on-brand: oklch(17% 0.04 288);
+  --night-ok: oklch(82% 0.13 165);
+  --night-ok-soft: oklch(30% 0.05 165);
+  --night-wait: oklch(83% 0.12 78);
+  --night-wait-soft: oklch(31% 0.05 70);
+  --night-stop: oklch(76% 0.14 18);
+  --night-stop-soft: oklch(31% 0.06 18);
+  --night-on-stop: oklch(17% 0.04 18);
+  --night-focus: oklch(80% 0.12 292);
+  --night-toast-bg: oklch(95% 0.014 295);
+  --night-toast-ink: oklch(18% 0.03 290);
+  --night-toast-ok: oklch(46% 0.11 160);
+  --night-toast-bad: oklch(50% 0.19 22);
+  --night-shadow-pop: 0 24px 48px -24px oklch(4% 0.02 285 / .8);
+  --night-stage-line: var(--night-line);
   /* the hue ring on the any-colour swatch, a mask key and the chosen-pill lift */
   --hue-ring: oklch(62% 0.2 30);
   --mask-key: #000;
@@ -104,6 +133,41 @@
 
   --appbar: 64px;
   --tabbar: 0px;
+}
+
+/* ------------------------------------------------------------------ tokens: night */
+/* Dark mode. Screen only: paper always prints light. */
+@media screen {
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: var(--night-bg);
+    --surface: var(--night-surface);
+    --surface-2: var(--night-surface-2);
+    --surface-3: var(--night-surface-3);
+    --ink: var(--night-ink);
+    --muted: var(--night-muted);
+    --faint: var(--night-faint);
+    --line: var(--night-line);
+    --line-strong: var(--night-line-strong);
+    --brand: var(--night-brand);
+    --brand-hover: var(--night-brand-hover);
+    --brand-soft: var(--night-brand-soft);
+    --on-brand: var(--night-on-brand);
+    --ok: var(--night-ok);
+    --ok-soft: var(--night-ok-soft);
+    --wait: var(--night-wait);
+    --wait-soft: var(--night-wait-soft);
+    --stop: var(--night-stop);
+    --stop-soft: var(--night-stop-soft);
+    --on-stop: var(--night-on-stop);
+    --focus: var(--night-focus);
+    --toast-bg: var(--night-toast-bg);
+    --toast-ink: var(--night-toast-ink);
+    --toast-ok: var(--night-toast-ok);
+    --toast-bad: var(--night-toast-bad);
+    --shadow-pop: var(--night-shadow-pop);
+    --stage-line: var(--night-stage-line);
+  }
 }
 
 /* ------------------------------------------------------------------ the card, pinned */
@@ -254,12 +318,12 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
 /* Pressing anything gives a small, quick scale-down; colour changes ease on their own,
    slower clock. Hover is only for mouse pointers (gated above), so a tap never sticks. */
 .btn, .nav a, .tabbar a, .chip-btn, .filter, .seg, .icon-btn, .send, .close, .toast-x, .qty button,
-.toggle-chip span, .row {
+.toggle-chip span, .theme-opt span, .row {
   transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-fast) ease,
     border-color var(--dur-fast) ease, color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
 .btn:active:not([disabled]), .chip-btn:active, .seg:active, .icon-btn:active, .send:active:not([disabled]),
-.close:active, .toast-x:active, .qty button:active, .toggle-chip:active span, .tabbar a:active { transform: scale(.97); }
+.close:active, .toast-x:active, .qty button:active, .toggle-chip:active span, .theme-opt:active span, .tabbar a:active { transform: scale(.97); }
 /* rows are wide: a press darkens them instead of shrinking the whole line */
 .rows .row:active { background-color: var(--surface-3); }
 .nav a:active, .filter:active { color: var(--ink); }
@@ -272,7 +336,7 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
   .toggle-chip:hover input:not(:checked) + span { box-shadow: inset 0 0 0 1.5px var(--ink); color: var(--ink); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .btn, .chip-btn, .filter, .seg, .icon-btn, .send, .close, .toast-x, .qty button, .toggle-chip span, .tabbar a { transform: none !important; }
+  .btn, .chip-btn, .filter, .seg, .icon-btn, .send, .close, .toast-x, .qty button, .toggle-chip span, .theme-opt span, .tabbar a { transform: none !important; }
 }
 .link { color: var(--brand); font: 500 var(--fs-md)/1.3 var(--display); text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .link:hover { text-decoration: underline; } }
@@ -519,6 +583,14 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
 .photo-actions { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-2); flex-wrap: wrap; }
 .photo-actions label.btn { position: relative; cursor: pointer; }
 .photo-actions label.btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* appearance: three pills in one row, the chosen one filled */
+.theme-pick { display: inline-flex; gap: var(--s-1); padding: var(--s-1); border-radius: var(--pill); background: var(--surface-2); align-self: flex-start; }
+.theme-opt { position: relative; }
+.theme-opt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.theme-opt span { display: inline-flex; align-items: center; height: 32px; padding: 0 var(--s-4); border-radius: var(--pill); font: 500 var(--fs-md)/1 var(--display); color: var(--muted); }
+.theme-opt input:checked + span { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-thumb), inset 0 0 0 1px var(--line); }
+.theme-opt input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .theme-opt:hover input:not(:checked) + span { color: var(--ink); } }
 /* a switch: the state shows by the knob's position, not colour alone */
 .switch { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: var(--s-3); align-items: start; cursor: pointer; }
 .switch input { position: absolute; opacity: 0; width: 44px; height: 26px; margin: 0; cursor: pointer; }

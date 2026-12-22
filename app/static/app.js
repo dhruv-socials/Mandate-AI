@@ -517,6 +517,30 @@ function cardHTML(m, opts) {
 // ------------------------------------------------------------------ profile
 // A simple local profile: a display name, an avatar colour and how the card looks. It lives in
 // this browser; accounts, sign-in and email come later (see the roadmap).
+// Light, dark, or whatever the device uses. Kept in this browser; a script in the page head
+// applies it before the first paint, so the page never flashes the wrong colours.
+const THEME_KEY = "mandate.theme";
+const THEMES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
+const DARK_QUERY = window.matchMedia("(prefers-color-scheme: dark)");
+function themePref() {
+  try { const v = localStorage.getItem(THEME_KEY); return THEMES.some(([k]) => k === v) ? v : "system"; } catch { return "system"; }
+}
+function applyTheme(pref = themePref()) {
+  document.documentElement.dataset.theme = pref === "dark" || (pref === "system" && DARK_QUERY.matches) ? "dark" : "light";
+  syncThemeColor();
+}
+DARK_QUERY.addEventListener("change", () => applyTheme());
+// the browser's own bar takes the page's colour, passed as plain rgb (a canvas pixel), since
+// not every browser reads oklch() in theme-color
+function syncThemeColor() {
+  const meta = document.querySelector('meta[name="theme-color"]'), ctx = document.createElement("canvas").getContext("2d");
+  if (!meta || !ctx) return;
+  ctx.fillStyle = getComputedStyle(document.documentElement).backgroundColor; ctx.fillRect(0, 0, 1, 1);
+  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+  meta.setAttribute("content", `rgb(${r}, ${g}, ${b})`);
+}
+syncThemeColor();
+
 const AVATAR_COLORS = [["indigo", "#2B2170"], ["graphite", "#2E3138"], ["emerald", "#0B6B4A"], ["ochre", "#9A5B0B"], ["crimson", "#A3243A"], ["teal", "#0E6170"]];
 const HEX = /^#[0-9a-f]{6}$/i;
 function profile() {
@@ -606,6 +630,10 @@ function renderProfile() {
             <label class="hex-field"><span class="sr-only">Colour code</span><input name="hex" value="${colorOf(p.color).toUpperCase()}" maxlength="7" spellcheck="false" aria-label="Colour code, like #2B2170"></label></div>
         </fieldset>
         <div class="sec-head"><h2>Preferences</h2></div>
+        <fieldset class="field fieldset"><legend>Appearance</legend>
+          <div class="theme-pick">${THEMES.map(([k, label]) => `<label class="theme-opt"><input type="radio" name="theme" value="${k}" ${k === themePref() ? "checked" : ""}><span>${label}</span></label>`).join("")}</div>
+          <small>System follows your device's light or dark setting. Your card looks the same in both.</small>
+        </fieldset>
         <label class="switch"><input type="checkbox" name="motion" ${p.motion ? "checked" : ""}><span class="switch-track" aria-hidden="true"></span><span><b>Animate card art</b><small>Finishes move gently while on screen. Off shows a still picture.</small></span></label>
       </form>
       <div class="profile-later"><b>Coming later</b><p>Sign-in, email, devices and your payment setup. For now your profile is kept in this browser and nothing is sent to the server.</p></div>
@@ -1502,6 +1530,12 @@ function bind() {
     if (t.name === "photo" && t.files?.[0]) {
       photoFrom(t.files[0]).then((photo) => { saveProfile({ photo }); renderProfile(); $("#profile-saved").textContent = "Photo saved"; })
         .catch((err) => toast(err.message, false));
+      return;
+    }
+    if (t.name === "theme") {
+      try { localStorage.setItem(THEME_KEY, t.value); } catch { /* private mode: applies for this visit only */ }
+      applyTheme(t.value);
+      const saved = $("#profile-saved"); if (saved) saved.textContent = "Saved";
       return;
     }
     if (t.form?.id === "profile-form") {
