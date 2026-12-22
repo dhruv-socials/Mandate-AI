@@ -1,7 +1,7 @@
 /* Mandate web app. Direction: one violet pigment, rounded geometric heads (Outfit) over a
    plain reading face (Onest), and the indigo card as the one dark object on the page.
-   Light mode is light throughout, on lavender paper. Dark mode runs on midnight indigo;
-   Profile picks System, Light or Dark.
+   Light mode is light throughout, on a paper the person picks on Profile (lavender by
+   default; white, ivory, mist and sage). Dark mode: the night runs the whole page.
    The mandate card is frozen: its rules are kept as they were, and its tokens are pinned
    (see "the card, pinned") so nothing in the app's system reaches it. */
 
@@ -9,7 +9,19 @@
 :root {
   color-scheme: light;
   /* paper and ink, all in the violet's hue */
-  --bg: oklch(96.6% 0.016 300);
+  /* the papers light mode can use (Profile, Appearance); each also tints its wells and lines below */
+  --paper-lavender: oklch(96.6% 0.016 300);
+  --paper-white: oklch(99.3% 0.003 290);
+  --paper-ivory: oklch(97.6% 0.009 85);
+  --paper-mist: oklch(97.2% 0.003 265);
+  --paper-sage: oklch(96.8% 0.014 150);
+  /* and each paper's partner in dark mode */
+  --paper-lavender-dark: oklch(17.5% 0.05 278);
+  --paper-white-dark: oklch(17% 0.004 285);
+  --paper-ivory-dark: oklch(17% 0.014 55);
+  --paper-mist-dark: oklch(17% 0.018 245);
+  --paper-sage-dark: oklch(17% 0.018 165);
+  --bg: var(--paper-lavender);
   --surface: oklch(99.2% 0.005 300);    /* raised: drawer, inputs, the needs well on paper */
   --surface-2: oklch(93.4% 0.026 300);  /* wells, agent messages, hover */
   --surface-3: oklch(89.6% 0.034 300);  /* pressed, skeletons */
@@ -98,8 +110,8 @@
   --dur-exit: 200ms;
   --dur-sheet: 360ms;
 
-  /* the night: dark mode, on midnight indigo */
-  --night-bg: oklch(17.5% 0.05 278);
+  /* the night: dark mode, on Midnight (Lavender's partner) unless another paper is chosen */
+  --night-bg: var(--paper-lavender-dark);
   --night-surface: oklch(21.9% 0.06 278);
   --night-surface-2: oklch(24.4% 0.0675 278);
   --night-surface-3: oklch(28.9% 0.075 278);
@@ -133,6 +145,80 @@
 
   --appbar: 64px;
   --tabbar: 0px;
+}
+
+/* ------------------------------------------------------------------ papers */
+/* Light mode: the paper replaces the lavender and retints wells, lines and quiet text to its
+   own hue. Lavender needs no block (it is the default above). Dark mode: each paper brings its
+   partner (white: graphite, ivory: espresso, mist: slate, sage: forest), set after these. */
+:root[data-scheme="white"]:not([data-theme="dark"]) {
+  --bg: var(--paper-white); --surface: oklch(99.9% 0.001 290);
+  --surface-2: oklch(96.4% 0.008 290); --surface-3: oklch(93% 0.012 290);
+  --line: oklch(91% 0.012 290); --muted: oklch(45% 0.03 290); --faint: oklch(50% 0.025 290);
+}
+:root[data-scheme="ivory"]:not([data-theme="dark"]) {
+  --bg: var(--paper-ivory); --surface: oklch(99.4% 0.004 85);
+  --surface-2: oklch(94.6% 0.013 80); --surface-3: oklch(91% 0.018 80);
+  --line: oklch(89% 0.014 80); --line-strong: oklch(58% 0.03 70);
+  --muted: oklch(44% 0.03 60); --faint: oklch(49% 0.025 60);
+}
+:root[data-scheme="mist"]:not([data-theme="dark"]) {
+  --bg: var(--paper-mist); --surface: oklch(99.6% 0.001 265);
+  --surface-2: oklch(94.4% 0.005 265); --surface-3: oklch(91% 0.007 265);
+  --line: oklch(89.5% 0.006 265); --line-strong: oklch(58% 0.02 265);
+  --muted: oklch(44% 0.015 265); --faint: oklch(49% 0.012 265);
+}
+:root[data-scheme="sage"]:not([data-theme="dark"]) {
+  --bg: var(--paper-sage); --surface: oklch(99.3% 0.005 150);
+  --surface-2: oklch(93.6% 0.02 150); --surface-3: oklch(90% 0.026 150);
+  --line: oklch(88% 0.022 150); --line-strong: oklch(57% 0.04 155);
+  --muted: oklch(43% 0.03 160); --faint: oklch(48% 0.028 160);
+}
+
+/* the dark partners: they only reset the night tokens, which dark mode alone reads */
+:root[data-scheme="white"] { /* graphite */
+  --night-bg: var(--paper-white-dark);
+  --night-surface: oklch(21.4% 0.0048 285);
+  --night-surface-2: oklch(23.9% 0.0054 285);
+  --night-surface-3: oklch(28.4% 0.006 285);
+  --night-line: oklch(30.9% 0.006 285);
+  --night-line-strong: oklch(56% 0.0104 285);
+  --night-muted: oklch(75% 0.006 285);
+  --night-faint: oklch(68% 0.0064 285);
+  --night-ink: oklch(95.5% 0.002 285);
+}
+:root[data-scheme="ivory"] { /* espresso */
+  --night-bg: var(--paper-ivory-dark);
+  --night-surface: oklch(21.4% 0.0168 55);
+  --night-surface-2: oklch(23.9% 0.0189 55);
+  --night-surface-3: oklch(28.4% 0.021 55);
+  --night-line: oklch(30.9% 0.021 55);
+  --night-line-strong: oklch(56% 0.0364 55);
+  --night-muted: oklch(75% 0.021 55);
+  --night-faint: oklch(68% 0.0224 55);
+  --night-ink: oklch(95.5% 0.007 55);
+}
+:root[data-scheme="mist"] { /* slate */
+  --night-bg: var(--paper-mist-dark);
+  --night-surface: oklch(21.4% 0.0216 245);
+  --night-surface-2: oklch(23.9% 0.0243 245);
+  --night-surface-3: oklch(28.4% 0.027 245);
+  --night-line: oklch(30.9% 0.027 245);
+  --night-line-strong: oklch(56% 0.0468 245);
+  --night-muted: oklch(75% 0.027 245);
+  --night-faint: oklch(68% 0.0288 245);
+  --night-ink: oklch(95.5% 0.009 245);
+}
+:root[data-scheme="sage"] { /* forest */
+  --night-bg: var(--paper-sage-dark);
+  --night-surface: oklch(21.4% 0.0216 165);
+  --night-surface-2: oklch(23.9% 0.0243 165);
+  --night-surface-3: oklch(28.4% 0.027 165);
+  --night-line: oklch(30.9% 0.027 165);
+  --night-line-strong: oklch(56% 0.0468 165);
+  --night-muted: oklch(75% 0.027 165);
+  --night-faint: oklch(68% 0.0288 165);
+  --night-ink: oklch(95.5% 0.009 165);
 }
 
 /* ------------------------------------------------------------------ tokens: night */
@@ -591,6 +677,21 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
 .theme-opt input:checked + span { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-thumb), inset 0 0 0 1px var(--line); }
 .theme-opt input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { .theme-opt:hover input:not(:checked) + span { color: var(--ink); } }
+/* paper: a pill per paper, its dot split into the light paper and its dark partner, its name
+   the one for the mode in use; the chosen one is ringed in violet and its dot takes a tick
+   badge, so the choice shows by shape as well as colour */
+.paper-pick { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.paper-opt { position: relative; }
+.paper-opt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.paper-opt > span { display: inline-flex; align-items: center; gap: var(--s-3); height: 36px; padding: 0 var(--s-4) 0 var(--s-2); border-radius: var(--pill); box-shadow: inset 0 0 0 1.5px var(--line-strong); font: 500 var(--fs-md)/1 var(--sans); color: var(--muted); }
+.paper-dot { position: relative; width: 24px; height: 24px; border-radius: 50%; background: linear-gradient(135deg, var(--c) 50%, var(--d) 50%); box-shadow: inset 0 0 0 1px var(--line-strong); flex: none; }
+.paper-opt input:checked + span { box-shadow: inset 0 0 0 2px var(--brand); color: var(--ink); }
+.paper-opt input:checked + span .paper-dot::before { content: ""; position: absolute; right: -4px; bottom: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 2px var(--bg); }
+.paper-opt input:checked + span .paper-dot::after { content: ""; position: absolute; left: 19.5px; top: 16.5px; width: 3px; height: 6px; border: solid var(--on-brand); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.paper-name-dark { display: none; }
+@media screen { [data-theme="dark"] .paper-name-light { display: none; } [data-theme="dark"] .paper-name-dark { display: inline; } }
+.paper-opt input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .paper-opt:hover input:not(:checked) + span { color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); } }
 /* a switch: the state shows by the knob's position, not colour alone */
 .switch { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: var(--s-3); align-items: start; cursor: pointer; }
 .switch input { position: absolute; opacity: 0; width: 44px; height: 26px; margin: 0; cursor: pointer; }

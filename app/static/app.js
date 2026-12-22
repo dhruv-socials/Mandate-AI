@@ -530,6 +530,14 @@ function applyTheme(pref = themePref()) {
   syncThemeColor();
 }
 DARK_QUERY.addEventListener("change", () => applyTheme());
+// The page's paper: lavender unless the person picks another on Profile. Each paper has a
+// partner that dark mode uses (its name is the third field).
+const PAPER_KEY = "mandate.paper";
+const PAPERS = [["lavender", "Lavender", "Midnight"], ["white", "White", "Graphite"], ["ivory", "Ivory", "Espresso"], ["mist", "Mist", "Slate"], ["sage", "Sage", "Forest"]];
+function paperPref() {
+  try { const v = localStorage.getItem(PAPER_KEY); return PAPERS.some(([k]) => k === v) ? v : "lavender"; } catch { return "lavender"; }
+}
+function applyPaper(paper = paperPref()) { document.documentElement.dataset.scheme = paper; syncThemeColor(); }
 // the browser's own bar takes the page's colour, passed as plain rgb (a canvas pixel), since
 // not every browser reads oklch() in theme-color
 function syncThemeColor() {
@@ -633,6 +641,10 @@ function renderProfile() {
         <fieldset class="field fieldset"><legend>Appearance</legend>
           <div class="theme-pick">${THEMES.map(([k, label]) => `<label class="theme-opt"><input type="radio" name="theme" value="${k}" ${k === themePref() ? "checked" : ""}><span>${label}</span></label>`).join("")}</div>
           <small>System follows your device's light or dark setting. Your card looks the same in both.</small>
+        </fieldset>
+        <fieldset class="field fieldset"><legend>Paper</legend>
+          <div class="paper-pick">${PAPERS.map(([k, label, dark]) => `<label class="paper-opt"><input type="radio" name="paper" value="${k}" ${k === paperPref() ? "checked" : ""} aria-label="${label}, with ${dark} in dark mode"><span><i class="paper-dot" style="--c: var(--paper-${k}); --d: var(--paper-${k}-dark)" aria-hidden="true"></i><span class="paper-name-light" aria-hidden="true">${label}</span><span class="paper-name-dark" aria-hidden="true">${dark}</span></span></label>`).join("")}</div>
+          <small>Each paper comes with a dark partner, the other half of its dot, used in dark mode.</small>
         </fieldset>
         <label class="switch"><input type="checkbox" name="motion" ${p.motion ? "checked" : ""}><span class="switch-track" aria-hidden="true"></span><span><b>Animate card art</b><small>Finishes move gently while on screen. Off shows a still picture.</small></span></label>
       </form>
@@ -1530,6 +1542,12 @@ function bind() {
     if (t.name === "photo" && t.files?.[0]) {
       photoFrom(t.files[0]).then((photo) => { saveProfile({ photo }); renderProfile(); $("#profile-saved").textContent = "Photo saved"; })
         .catch((err) => toast(err.message, false));
+      return;
+    }
+    if (t.name === "paper") {
+      try { localStorage.setItem(PAPER_KEY, t.value); } catch { /* private mode: applies for this visit only */ }
+      applyPaper(t.value);
+      const saved = $("#profile-saved"); if (saved) saved.textContent = "Saved";
       return;
     }
     if (t.name === "theme") {
