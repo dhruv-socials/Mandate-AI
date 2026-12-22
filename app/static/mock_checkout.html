@@ -6,7 +6,7 @@
   <title>Checkout simulator · Mandate</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500&family=Onest:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/app.css">
   <style>
     /* the simulator, in the app's own vocabulary: an indigo rule, one ruled sheet, the amount set large */
@@ -14,11 +14,11 @@
     .sim { width: min(440px, 100%); display: flex; flex-direction: column; gap: var(--s-4); }
     .sim-card { background: #fff; border: 1.5px solid var(--line-strong); border-radius: var(--r); overflow: hidden; }
     .sim-head { display: flex; align-items: center; gap: var(--s-3); margin: 0 var(--s-6); padding: var(--s-5) 0 var(--s-4); border-bottom: 2px solid var(--ink); }
-    .sim-head b { font-size: var(--fs-lg); font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
+    .sim-head b { font: 500 var(--fs-lg)/1.2 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
     .sim-head .status { margin-left: auto; }
     .sim-body { padding: var(--s-6); display: flex; flex-direction: column; gap: var(--s-5); }
     .sim-total p { color: var(--muted); font-size: var(--fs-md); }
-    .sim-total strong { display: block; font-size: var(--fs-display); font-weight: 800; letter-spacing: -0.04em; line-height: 1.05; margin: var(--s-1) 0; }
+    .sim-total strong { display: block; font-size: var(--fs-display); font-weight: 600; letter-spacing: -0.04em; line-height: 1.05; font-variant-numeric: tabular-nums; margin: var(--s-1) 0; }
     .sim form { display: flex; flex-direction: column; gap: var(--s-2); padding: 0 var(--s-6) var(--s-6); }
     .sim form .btn { width: 100%; height: 46px; }
     .sim-note { font-size: var(--fs-sm); color: #6A4309; border: 1.5px dashed var(--wait); border-radius: var(--r-sm); padding: var(--s-3) var(--s-4); background: #fff; }

@@ -420,16 +420,18 @@ function checksFieldHTML(denials) {
     const i = checkStates({ kind: "denial", rules: d.rules }).indexOf("fail");
     if (i >= 0) { stopped[i] += 1; value[i] += Number(d.amount || 0); }
   }
-  return `<section class="field-vault spotlight" aria-labelledby="checks-title">${guilloche()}
-    <div class="field-inner">
-      <div class="field-lede"><h2 id="checks-title">Four checks before PayPal</h2>
-        <p>Every purchase your agent asks for passes these in order. A fooled agent still can't spend outside your mandate.</p>
-        <a class="btn btn-sm btn-on-dark" href="#/security">Run the attack test</a></div>
-      <ol class="field-checks">${STAGES.map((label, i) => `<li>
-        <span class="big-ck"><svg viewBox="0 0 24 24" aria-hidden="true">${I[STAGE_ICONS[i]]}</svg></span>
-        <b>${label}</b><span>${STAGE_NOTES[i]}</span>
-        <em class="${stopped[i] ? "has-stops" : ""}">${stopped[i] ? `Stopped ${stopped[i]}${value[i] ? `, ${money(value[i])}` : ""}` : "Nothing stopped yet"}</em></li>`).join("")}</ol>
-    </div></section>`;
+  // Said once: either nothing has been stopped yet, or each check names what it stopped.
+  const any = stopped.some(Boolean);
+  return `<section class="checks-row" aria-labelledby="checks-title">
+    <div class="checks-lede"><h2 id="checks-title">Four checks before PayPal</h2>
+      <p>Every purchase your agent asks for passes these in order. A fooled agent still can't spend outside your mandate.</p>
+      ${any ? "" : `<p class="checks-none">Nothing stopped yet.</p>`}
+      <a class="btn btn-sm btn-ghost" href="#/security">Run the attack test</a></div>
+    <ol class="checks-list">${STAGES.map((label, i) => `<li>
+      <span class="checks-n" aria-hidden="true">${i + 1}</span>
+      <b>${label}</b><span>${STAGE_NOTES[i]}</span>
+      ${stopped[i] ? `<em>Stopped ${stopped[i]}${value[i] ? `, ${money(value[i])}` : ""}</em>` : ""}</li>`).join("")}</ol>
+  </section>`;
 }
 
 function shortReason(d) {
@@ -636,20 +638,20 @@ function renderHome() {
   const needs = [...pend, ...recentBlocks];
   const counts = [pend.length ? `${pend.length} to approve` : "", den.length ? `${den.length} blocked` : ""].filter(Boolean).join(", ");
 
-  el.innerHTML = `<div class="home-grid">
-    <div class="home-main">
-      ${cardHTML(m)}
-      <form class="ask" id="home-ask">
-        <span class="agent-avatar">${icon("agent")}</span>
-        <input name="q" placeholder="Ask your agent to buy something…" aria-label="Ask your agent" autocomplete="off">
-        <button class="btn btn-primary" type="submit">Ask</button>
-      </form>
-    </div>
+  el.innerHTML = `<div class="home-grid stage stage-band">
+    <div class="home-main">${cardHTML(m)}</div>
+    <div class="home-side">
     <section class="home-needs" aria-labelledby="needs-title">
       <div class="sec-head"><h2 id="needs-title">Needs you${counts ? ` <small>${counts}</small>` : ""}</h2>${pend.length > 2 ? `<a class="link" href="#/approvals">All ${pend.length} approvals</a>` : ""}</div>
       ${needs.length ? `<div class="needs">${pend.slice(0, 3).map(needHTML).join("")}${recentBlocks.map(needHTML).join("")}</div>`
         : `<div class="empty-state is-compact">${icon("inbox")}<h3>Nothing needs you</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} wait here for your approval.` : "Each purchase your agent makes waits here until you approve it on PayPal."}</p></div>`}
     </section>
+    <form class="ask" id="home-ask">
+      <span class="agent-avatar">${icon("agent")}</span>
+      <input name="q" placeholder="Ask your agent to buy something…" aria-label="Ask your agent" autocomplete="off">
+      <button class="btn btn-primary" type="submit">Ask</button>
+    </form>
+    </div>
   </div>
   ${checksFieldHTML(den)}
   <section class="ledger" aria-labelledby="recent-title">
@@ -845,7 +847,7 @@ function renderSecurity() {
   const checked = state.chainChecked && (chain.valid || !state.chainChecked.valid) ? state.chainChecked : null;
   const mark = (seq) => !checked ? "" : checked.valid ? (seq <= checked.upTo ? "ev-ok" : "")
     : seq < checked.broken ? "ev-ok" : seq === checked.broken ? "ev-bad" : "";
-  el.innerHTML = `<section class="field-vault lab spotlight" aria-labelledby="lab-title">${guilloche()}
+  el.innerHTML = `<section class="field-vault lab stage stage-band" aria-labelledby="lab-title">
     <div class="field-inner">
       <div class="field-lede"><h2 id="lab-title">Attack your own gateway</h2>
         <p>Fourteen attacks, each on a throwaway mandate in an isolated sandbox, so your real mandates, budget and audit log are never touched. An independent audit then re-checks every order. The number that matters is money moved outside a mandate.</p>
@@ -975,9 +977,9 @@ function renderAgentChrome() {
         <div><dt>Max per item</dt><dd>${c.max_quantity_per_item}</dd></div>
         <div><dt>Allowed</dt><dd>${esc((c.allowed_categories.length ? c.allowed_categories : ["Any"]).map(titleCase).join(", "))}</dd></div>
       </dl></section>
-    <section class="panel-vault rail-how spotlight">${guilloche()}<h2>How the agent is kept honest</h2>
+    <section class="panel-vault rail-how"><h2>How the agent is kept honest</h2>
       <p>The agent holds no payment details. It can only send signed purchase requests, and your mandate decides each one before PayPal is called.</p>
-      <a class="btn btn-white btn-sm" href="#/security">See the attack test</a></section>`;
+      <a class="btn btn-ghost btn-sm" href="#/security">See the attack test</a></section>`;
   animateFigures(rail);
 }
 
