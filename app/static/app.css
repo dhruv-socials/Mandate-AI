@@ -309,6 +309,8 @@ main { padding: var(--s-8) var(--gutter) var(--s-12); outline: none; }
 .ver-chip { display: inline-block; margin-left: 4px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: var(--r-xs); font-size: var(--fs-xs); color: var(--muted); font-weight: 700; vertical-align: 2px; }
 .sec-actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .kv dd .sub { display: block; font-size: var(--fs-sm); color: var(--muted); font-weight: 500; }
+/* meta parts: side by side, a gap between them instead of a separator glyph */
+.meta > span + span { margin-left: var(--s-3); }
 .mcard-desc { font-size: var(--fs-lg); font-weight: 600; margin-top: 4px; max-width: 34ch; line-height: 1.35; }
 .mcard-status { display: inline-flex; align-items: center; gap: 6px; padding: 4px var(--s-3); border-radius: 99px; background: rgba(110, 231, 183, .16); color: #9BF0CB; font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; }
 /* the status seal: a tiny engraved rosette, the same hand as the card's guilloche */

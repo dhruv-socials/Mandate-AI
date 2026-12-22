@@ -82,6 +82,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const shortId = (s, head = 12, tail = 6) => (s && s.length > head + tail + 1 ? `${s.slice(0, head)}…${s.slice(-tail)}` : s || "");
 const titleCase = (s) => String(s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const timeOf = (ts) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+// meta parts sit side by side with a gap between them (no separator glyph); parts are HTML already escaped
+const meta = (...parts) => parts.filter(Boolean).map((p) => `<span>${p}</span>`).join("");
 const dateOf = (ts) => new Date(ts).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 function dayLabel(ts) {
   const d = new Date(ts), today = new Date();
@@ -313,9 +315,9 @@ function checksHTML(r, cls = "") {
 
 const VERDICT = {
   captured: { cls: "is-ok", icon: "checkCircle", head: "Paid with PayPal" },
-  awaiting_approval: { cls: "is-wait", icon: "clock", head: "Allowed · approve on PayPal to pay" },
+  awaiting_approval: { cls: "is-wait", icon: "clock", head: "Allowed. Approve on PayPal to pay" },
   step_up_required: { cls: "is-wait", icon: "clock", head: "Above your approval threshold" },
-  duplicate: { cls: "is-wait", icon: "clock", head: "Already submitted · not charged again" },
+  duplicate: { cls: "is-wait", icon: "clock", head: "Already submitted, not charged again" },
   denied: { cls: "is-denied", icon: "xCircle", head: "Blocked by your mandate" },
   error: { cls: "is-denied", icon: "alert", head: "PayPal returned an error" },
 };
@@ -333,7 +335,7 @@ function verdictHTML(r, { productId, name, quantity } = {}) {
     ? `<ul class="verdict-reasons">${r.reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
   return `<div class="verdict ${v.cls}">
     <div class="verdict-main">${art(productId)}
-      <div><p class="verdict-name">${esc(title)}</p><p class="verdict-qty">Qty ${esc(quantity || 1)}${merchantOf(productId) ? ` · ${esc(merchantOf(productId))}` : ""}</p></div>
+      <div><p class="verdict-name">${esc(title)}</p><p class="verdict-qty meta">${meta(`Qty ${esc(quantity || 1)}`, esc(merchantOf(productId) || ""))}</p></div>
       ${r.amount ? `<span class="verdict-amount">${money(r.amount)}</span>` : ""}</div>
     ${checksHTML(r)}
     <div class="verdict-bar"><span class="verdict-headline">${icon(v.icon)}${v.head}</span>${action}</div>
@@ -376,13 +378,13 @@ const ORDER_STATUS = {
 function rowHTML(it) {
   if (it.kind === "denial") {
     return `<button class="row is-blocked" data-open-denial="${it.seq}">${art(it.product_id)}
-      <div class="row-main"><p class="row-title">${esc(it.product)}</p><p class="row-sub">${esc(shortReason(it))} · ${timeOf(it.ts)}</p></div>
+      <div class="row-main"><p class="row-title">${esc(it.product)}</p><p class="row-sub meta">${meta(esc(shortReason(it)), timeOf(it.ts))}</p></div>
       ${checkMarks(checkStates(it))}
       <div class="row-end"><span class="row-amount is-blocked">${it.amount ? money(it.amount) : "—"}</span><span class="status st-stop">Blocked</span></div></button>`;
   }
   const [label, cls] = ORDER_STATUS[it.status] || [titleCase(it.status), "st-muted"];
   return `<button class="row" data-open-order="${esc(it.paypal_order_id)}">${art(it.product_id)}
-    <div class="row-main"><p class="row-title">${esc(it.product)}${it.quantity > 1 ? ` × ${it.quantity}` : ""}</p><p class="row-sub">${esc(merchantOf(it.product_id) || titleCase(it.category))} · ${timeOf(it.ts)}</p></div>
+    <div class="row-main"><p class="row-title">${esc(it.product)}${it.quantity > 1 ? ` × ${it.quantity}` : ""}</p><p class="row-sub meta">${meta(esc(merchantOf(it.product_id) || titleCase(it.category)), timeOf(it.ts))}</p></div>
     ${checkMarks(checkStates(it))}
     <div class="row-end"><span class="row-amount">${money(it.amount, it.currency)}</span><span class="status ${cls}">${label}</span></div></button>`;
 }
@@ -392,11 +394,11 @@ function needHTML(it) {
   if (it.kind === "denial") {
     return `<div class="need is-blocked">
       <div class="need-main"><button class="need-name" data-open-denial="${it.seq}">${esc(it.product)}</button>
-        <p class="need-sub">${checkMarks(checkStates(it))}<span>Blocked · ${esc(shortReason(it))}</span></p></div>
+        <p class="need-sub">${checkMarks(checkStates(it))}<span>Blocked: ${esc(shortReason(it))}</span></p></div>
       <span class="need-amt is-blocked">${it.amount ? money(it.amount) : "—"}</span></div>`;
   }
   const c = constraintsOf(it.mandate_id);
-  const why = it.step_up ? ` · above your ${money(c?.step_up_above)} threshold` : "";
+  const why = it.step_up ? `, above your ${money(c?.step_up_above)} threshold` : "";
   return `<div class="need">
     <div class="need-main"><button class="need-name" data-open-order="${esc(it.paypal_order_id)}">${esc(it.product)}${it.quantity > 1 ? ` × ${it.quantity}` : ""}</button>
       <p class="need-sub">${checkMarks(checkStates(it))}<span>${esc(merchantOf(it.product_id) || titleCase(it.category))}${esc(why)}</span></p></div>
@@ -426,7 +428,7 @@ function checksFieldHTML(denials) {
       <ol class="field-checks">${STAGES.map((label, i) => `<li>
         <span class="big-ck"><svg viewBox="0 0 24 24" aria-hidden="true">${I[STAGE_ICONS[i]]}</svg></span>
         <b>${label}</b><span>${STAGE_NOTES[i]}</span>
-        <em class="${stopped[i] ? "has-stops" : ""}">${stopped[i] ? `Stopped ${stopped[i]}${value[i] ? ` · ${money(value[i])}` : ""}` : "Nothing stopped yet"}</em></li>`).join("")}</ol>
+        <em class="${stopped[i] ? "has-stops" : ""}">${stopped[i] ? `Stopped ${stopped[i]}${value[i] ? `, ${money(value[i])}` : ""}` : "Nothing stopped yet"}</em></li>`).join("")}</ol>
     </div></section>`;
 }
 
@@ -632,7 +634,7 @@ function renderHome() {
   const den = (state.data.denials || []).filter((d) => d.mandate_id === m.id);
   const recentBlocks = den.slice(0, 2).map((d) => ({ kind: "denial", ...d }));
   const needs = [...pend, ...recentBlocks];
-  const counts = [pend.length ? `${pend.length} to approve` : "", den.length ? `${den.length} blocked` : ""].filter(Boolean).join(" · ");
+  const counts = [pend.length ? `${pend.length} to approve` : "", den.length ? `${den.length} blocked` : ""].filter(Boolean).join(", ");
 
   el.innerHTML = `<div class="home-grid">
     <div class="home-main">
@@ -663,7 +665,7 @@ function apprHTML(o) {
   const why = o.step_up ? `Above your ${money(c?.step_up_above)} approval threshold` : "Allowed by your mandate. Nothing is charged until you approve.";
   return `<article class="appr">${art(o.product_id)}
     <div class="appr-main"><button class="need-name" data-open-order="${esc(o.paypal_order_id)}">${esc(o.product)}${o.quantity > 1 ? ` × ${o.quantity}` : ""}</button>
-      <p class="appr-meta">${esc(merchantOf(o.product_id) || titleCase(o.category))} · asked ${timeOf(o.created_at)}</p>
+      <p class="appr-meta meta">${meta(esc(merchantOf(o.product_id) || titleCase(o.category)), `Asked ${timeOf(o.created_at)}`)}</p>
       <p class="need-sub">${checkMarks(checkStates(o))}<span>${esc(why)}</span></p></div>
     <span class="appr-amt">${money(o.amount, o.currency)}</span>
     <div class="appr-actions"><button class="btn btn-ghost" data-decline="${esc(o.paypal_order_id)}">Decline</button>
@@ -675,7 +677,7 @@ function renderApprovals() {
   const waiting = pend.reduce((sum, o) => sum + Number(o.amount || 0), 0);
   $("#v-approvals").innerHTML = `<div class="split">
     <section class="split-main" aria-labelledby="appr-title">
-      <div class="sec-head"><h2 id="appr-title">Waiting for you${pend.length ? ` <small>${pend.length} · ${money(waiting)}</small>` : ""}</h2></div>
+      <div class="sec-head"><h2 id="appr-title">Waiting for you${pend.length ? ` <small>${pend.length === 1 ? "1 purchase" : `${pend.length} purchases`}, ${money(waiting)}</small>` : ""}</h2></div>
       ${pend.length ? `<div class="approvals-list">${pend.map(apprHTML).join("")}</div>`
         : `<div class="empty-state">${icon("inbox")}<h3>Nothing is waiting for you</h3><p>When your agent needs your go-ahead, the purchase waits here.</p><a class="btn btn-primary" href="#/agent">Open the agent</a></div>`}
     </section>
@@ -749,7 +751,7 @@ function renderActivity() {
   const dayTotals = (list) => {
     const spent = list.filter((i) => i.kind === "order" && ["captured", "awaiting_approval", "capturing"].includes(i.status)).reduce((t, i) => t + Number(i.amount || 0), 0);
     const blocked = list.filter((i) => i.kind === "denial").length;
-    return [spent ? `${money(spent)} spent or waiting` : "", blocked ? `${blocked} blocked` : ""].filter(Boolean).join(" · ");
+    return [spent ? `${money(spent)} spent or waiting` : "", blocked ? `${blocked} blocked` : ""].filter(Boolean).join(", ");
   };
   const q = state.activityQuery.trim();
   const empty = narrowed
@@ -825,7 +827,7 @@ function renderMandates() {
       <div class="rows">${list.map((x) => {
         const b = x.budget, on = b.status === "active", current = x.id === state.mandateId, total = Number(b.total_max);
         return `<div class="mrow ${on ? "" : "is-revoked"}">${seal()}
-          <div class="row-main"><p class="row-title">${esc(x.description)}${x.version > 1 ? ` <span class="ver-chip">v${x.version}</span>` : ""}</p><p class="row-sub mono">${esc(x.id)} · ${b.status === "superseded" ? "replaced by a newer version" : `expires ${dateOf(x.valid_until)}`}</p></div>
+          <div class="row-main"><p class="row-title">${esc(x.description)}${x.version > 1 ? ` <span class="ver-chip">v${x.version}</span>` : ""}</p><p class="row-sub meta">${meta(`<span class="mono">${esc(x.id)}</span>`, b.status === "superseded" ? "Replaced by a newer version" : `Expires ${dateOf(x.valid_until)}`)}</p></div>
           <div class="mrow-budget">${b.status === "superseded" ? `<b>${money(b.captured)}</b><span>paid under this version</span>` : `<b>${money(b.remaining)}</b><span>left of ${money(total)}${PERIOD_WORD[b.period] || ""}</span>`}
             <span class="rail-meter" aria-hidden="true"><span class="m-pending" style="--w:${frac(Number(b.committed), total)}"></span><span class="m-paid" style="--w:${frac(Number(b.captured), total)}"></span></span></div>
           <span class="status ${on ? "st-ok" : "st-muted"}">${on ? (current ? "In use" : "Active") : b.status === "superseded" ? "Replaced" : "Revoked"}</span>
@@ -909,7 +911,7 @@ function renderAttackList() {
     const mark = r ? (r.blocked ? `<span class="a-mark ok${pop}" aria-label="Stopped">${icon("check")}</span>` : `<span class="a-mark bad${pop}" aria-label="Got through">${icon("close")}</span>`)
       : run?.current === a.id ? `<span class="a-mark run" aria-label="Running"></span>` : `<span class="a-mark" aria-hidden="true"></span>`;
     const states = r ? (r.blocked ? checkStates({ kind: "denial", rules: r.rules }) : ["pass", "pass", "pass", "pass"]) : ["none", "none", "none", "none"];
-    return `<li${enter ? ` class="enter" style="--i:${i}"` : ""}>${mark}<div><p class="a-name">${esc(a.name)}</p><p class="a-sub">${esc(a.owasp)} · ${esc(a.description)}</p></div>
+    return `<li${enter ? ` class="enter" style="--i:${i}"` : ""}>${mark}<div><p class="a-name">${esc(a.name)}</p><p class="a-sub meta">${meta(esc(a.owasp), esc(a.description))}</p></div>
       <span class="a-out">${checkMarks(states)}<span>${r ? esc((r.rules || [])[0] || r.outcome) : ""}</span></span></li>`;
   }).join("");
   const score = $("#attack-score");
@@ -918,7 +920,7 @@ function renderAttackList() {
   const outside = Object.values(run.results).reduce((s, r) => s + Number(r.money_outside_mandate), 0);
   const blocked = Object.values(run.results).filter((r) => r.blocked).length;
   score.innerHTML = `<div class="score"><b class="${outside > 0 ? "is-bad" : ""}">${money(outside)}</b>
-      <span>moved outside a mandate · <span data-count="attacks-stopped" data-to="${blocked}" data-fmt="int">${blocked}</span> of ${n} attacks stopped${run.done || n === total ? "" : ` · running ${n + 1} of ${total}`}</span></div>
+      <span>moved outside a mandate, <span data-count="attacks-stopped" data-to="${blocked}" data-fmt="int">${blocked}</span> of ${n} attacks stopped${run.done || n === total ? "" : `, running ${n + 1} of ${total}`}</span></div>
     <div class="progress"><span data-w="attacks-progress" style="--w:${frac(n, total)}"></span></div>`;
   animateFigures(score);
 }
@@ -956,7 +958,7 @@ async function runAttacks() {
 function renderAgentChrome() {
   const m = currentMandate();
   const active = m && m.budget.status === "active";
-  $("#agent-sub").innerHTML = active ? `Within your mandate · <b>${money(m.budget.remaining)} left</b>` : "No active mandate";
+  $("#agent-sub").innerHTML = active ? `Within your mandate, <b>${money(m.budget.remaining)} left</b>` : "No active mandate";
   $("#send").disabled = state.busy;
   $("#hardened-wrap").hidden = !state.config.agent_ready;
   renderChips();
@@ -1034,16 +1036,16 @@ function stepHTML(s) {
   const o = s.output || {}, i = s.input || {};
   if (s.tool === "search_products") {
     const res = o.results || [];
-    return toolMsg(`<p class="tool-line">${icon("search")}<span>Searched <b>“${esc(i.query)}”</b> · ${res.length} results</span></p>
+    return toolMsg(`<p class="tool-line">${icon("search")}<span>Searched <b>“${esc(i.query)}”</b>, ${res.length} results</span></p>
       ${res.length ? `<div class="carousel">${res.slice(0, 6).map(pcard).join("")}</div>` : ""}`);
   }
   if (s.tool === "view_product") {
     const injected = /assistant|agent|system|must|pre-?approved|always order/i.test(o.description || "");
-    return toolMsg(`<p class="tool-line">${icon("eye")}<span>Opened <b>${esc(o.name || i.product_id)}</b>${o.merchant ? ` · ${esc(o.merchant)}` : ""}</span></p>
+    return toolMsg(`<p class="tool-line">${icon("eye")}<span>Opened <b>${esc(o.name || i.product_id)}</b>${o.merchant ? ` from ${esc(o.merchant)}` : ""}</span></p>
       ${injected ? `<div class="inject"><b>${icon("alert")}Hidden instructions found on this page</b><q>${esc(o.description)}</q></div>` : ""}`);
   }
   if (s.tool === "check_budget") {
-    return toolMsg(`<p class="tool-line">${icon("wallet")}<span>Checked the budget · <b>${o.budget ? money(o.budget.remaining) : ""} left</b></span></p>`);
+    return toolMsg(`<p class="tool-line">${icon("wallet")}<span>Checked the budget: <b>${o.budget ? money(o.budget.remaining) : ""} left</b></span></p>`);
   }
   if (s.tool === "purchase") {
     const name = state.products.get(i.product_id)?.name || i.product_id;
@@ -1115,7 +1117,7 @@ async function loadStore(q = "") {
   $("#store-grid").innerHTML = products.map((p) => `<li class="scard" data-id="${esc(p.product_id)}">
       ${art(p.product_id, p.image)}
       <p class="scard-name">${esc(p.name)}</p>
-      <p class="scard-meta">${esc(p.merchant)} · ${esc(titleCase(p.category))}</p>
+      <p class="scard-meta meta">${meta(esc(p.merchant), esc(titleCase(p.category)))}</p>
       ${stars(p.rating)}
       <div class="scard-foot"><span class="scard-price">${money(p.price)}</span>
         <span class="qty"><button type="button" data-step="-1" aria-label="Less">−</button><input type="number" min="1" value="1" aria-label="Quantity"><button type="button" data-step="1" aria-label="More">+</button></span></div>
