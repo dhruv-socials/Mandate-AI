@@ -847,19 +847,22 @@ function renderMandates() {
   }
   const active = m.budget.status === "active";
   const ids = state.config.identities;
-  el.innerHTML = `<div class="home-grid">
-    <div class="home-main">${cardHTML(m, { actions: false })}</div>
-    <section class="home-needs record" aria-labelledby="record-title">
-      <div class="sec-head"><h2 id="record-title">The signed record</h2><div class="sec-actions">${active ? `<button class="btn btn-ghost btn-sm" data-amend="${m.id}">Change limits</button>` : ""}<button class="btn btn-primary btn-sm" data-new-mandate>${icon("plus")}New mandate</button></div></div>
-      <dl class="kv leaders">
-        <div><dt>Signed by</dt><dd>You<span class="mono">${esc(shortDid(ids.user))}</span></dd></div>
-        <div><dt>Delegated to</dt><dd>Shopping agent<span class="mono">${esc(shortDid(m.agent))}</span></dd></div>
-        <div><dt>Budget</dt><dd>${money(m.constraints.total_max)}${m.budget.period === "once" ? " in total" : m.budget.period === "week" ? " every week" : " every month"}${m.budget.resets_at ? `<span class="sub">Refills ${resetDay(m.budget.resets_at)}</span>` : ""}</dd></div>
-        ${m.version > 1 ? `<div><dt>Version</dt><dd>v${m.version}<span class="sub">Replaces <span class="mono">${esc(m.supersedes)}</span></span></dd></div>` : ""}
-        <div><dt>Valid until</dt><dd>${dateOf(m.valid_until)}</dd></div>
-        <div><dt>Never allowed</dt><dd>${esc(m.constraints.blocked_categories.map(titleCase).join(", "))}</dd></div>
-        <div><dt>Saved PayPal wallet</dt><dd>${m.budget.wallet_saved ? "Saved" : "Not saved"}</dd></div>
-        <div><dt>Mandate id</dt><dd class="mono">${esc(m.id)}</dd></div>
+  const fact = (label, value, wide) => `<div${wide ? ' class="is-wide"' : ""}><dt>${label}</dt><dd>${value}</dd></div>`;
+  el.innerHTML = `<div class="mandate-top">
+    <div class="mandate-card">${cardHTML(m, { actions: false })}
+      <div class="mandate-actions">${active ? `<button class="btn btn-ghost" data-amend="${m.id}">Change limits</button>` : ""}<button class="btn btn-primary" data-new-mandate>${icon("plus")}New mandate</button></div>
+    </div>
+    <section class="record" aria-labelledby="record-title">
+      <div class="sec-head"><h2 id="record-title">The signed record</h2></div>
+      <dl class="facts">
+        ${fact("Signed by", `You<span class="mono">${esc(shortDid(ids.user))}</span>`)}
+        ${fact("Delegated to", `Shopping agent<span class="mono">${esc(shortDid(m.agent))}</span>`)}
+        ${fact("Budget", `${money(m.constraints.total_max)}${m.budget.period === "once" ? " in total" : m.budget.period === "week" ? " every week" : " every month"}${m.budget.resets_at ? `<span class="sub">Refills ${resetDay(m.budget.resets_at)}</span>` : ""}`)}
+        ${fact("Valid until", dateOf(m.valid_until))}
+        ${m.version > 1 ? fact("Version", `v${m.version}<span class="sub">Replaces <span class="mono">${esc(m.supersedes)}</span></span>`) : ""}
+        ${fact("Saved PayPal wallet", m.budget.wallet_saved ? "Saved" : "Not saved", m.version <= 1)}
+        ${fact("Never allowed", esc(m.constraints.blocked_categories.map(titleCase).join(", ")), true)}
+        ${fact("Mandate id", `<span class="mono">${esc(m.id)}</span>`, true)}
       </dl>
       <p class="record-note">The agent can't change any of this. Only your key signed it, and only you can revoke it.</p>
       ${active ? `<div class="danger-zone"><div><b>Revoke this mandate</b><p>Your agent stops spending under it at once.</p></div><button class="btn btn-danger btn-sm" data-revoke="${m.id}">Revoke</button></div>` : ""}
@@ -872,8 +875,7 @@ function renderMandates() {
           <div class="row-main"><p class="row-title">${esc(x.description)}${x.version > 1 ? ` <span class="ver-chip">v${x.version}</span>` : ""}</p><p class="row-sub meta">${meta(`<span class="mono">${esc(x.id)}</span>`, b.status === "superseded" ? "Replaced by a newer version" : `Expires ${dateOf(x.valid_until)}`)}</p></div>
           <div class="mrow-budget">${b.status === "superseded" ? `<b>${money(b.captured)}</b><span>paid under this version</span>` : `<b>${money(b.remaining)}</b><span>left of ${money(total)}${PERIOD_WORD[b.period] || ""}</span>`}
             <span class="rail-meter" aria-hidden="true"><span class="m-pending" style="--w:${frac(Number(b.committed), total)}"></span><span class="m-paid" style="--w:${frac(Number(b.captured), total)}"></span></span></div>
-          <span class="status ${on ? "st-ok" : "st-muted"}">${on ? (current ? "In use" : "Active") : b.status === "superseded" ? "Replaced" : "Revoked"}</span>
-          <div class="mrow-actions">${on && !current ? `<button class="btn btn-ghost btn-sm" data-use="${x.id}">Use this mandate</button>` : ""}</div></div>`;
+          <div class="mrow-end"><span class="status ${on ? "st-ok" : "st-muted"}">${on ? (current ? "In use" : "Active") : b.status === "superseded" ? "Replaced" : "Revoked"}</span>${on && !current ? `<button class="btn btn-ghost btn-sm" data-use="${x.id}">Use this mandate</button>` : ""}</div></div>`;
       }).join("")}</div></section>`;
   animateFigures(el);
 }

@@ -1029,19 +1029,32 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
 .sec-head.day > span { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* mandates: the card and its signed record, then every mandate as a row */
-.record .kv { margin-top: var(--s-2); }
+.mandate-top { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--col-gap); align-items: start; }
+.mandate-card { grid-column: 1 / 8; min-width: 0; display: flex; flex-direction: column; gap: var(--s-5); }
+.mandate-actions { display: flex; gap: var(--s-3); flex-wrap: wrap; }
+.record { grid-column: 8 / 13; min-width: 0; }
+/* the record: a grid of facts, label over value, ruled by hairlines (the gap shows the line) */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin-top: var(--s-2); border-radius: var(--r-lg); background: var(--line); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+.facts > div { background: var(--surface); padding: var(--s-4) var(--s-5); min-width: 0; }
+.facts > div.is-wide { grid-column: 1 / -1; }
+.facts dt { font-size: var(--fs-sm); color: var(--muted); }
+.facts dd { margin: 2px 0 0; font-weight: 500; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.facts dd .mono { display: block; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; font-size: var(--fs-xs); color: var(--faint); }
+.facts dd .sub { display: block; font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
+.facts dd .sub .mono { display: inline; }
 .record-note { margin-top: var(--s-4); font-size: var(--fs-sm); color: var(--muted); }
 /* the one destructive action stands alone, with room around it */
-.danger-zone { margin-top: var(--s-8); padding: var(--s-4) var(--s-5); border-radius: var(--r); background: var(--stop-soft); display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
+.danger-zone { margin-top: var(--s-6); padding: var(--s-4) var(--s-5); border-radius: var(--r); background: var(--stop-soft); display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
 .danger-zone b { display: block; font: 500 var(--fs-base)/1.3 var(--display); }
 .danger-zone p { font-size: var(--fs-sm); color: var(--muted); }
 .mandates-list { margin-top: var(--s-12); }
-.mrow { display: grid; grid-template-columns: 44px minmax(0, 1fr) 240px 96px minmax(150px, auto); gap: var(--s-4); align-items: center; padding: var(--s-4) var(--s-3); border-bottom: 1px solid var(--line); }
+.mrow { display: grid; grid-template-columns: 44px minmax(0, 1fr) 260px minmax(200px, auto); gap: var(--s-4); align-items: center; padding: var(--s-4) var(--s-3); border-bottom: 1px solid var(--line); }
 .mrow .row-sub.mono { font-size: var(--fs-xs); }
 .mrow-budget b { font: 500 var(--fs-lg)/1.2 var(--sans); font-variant-numeric: tabular-nums; }
 .mrow-budget > span:not(.rail-meter) { font-size: var(--fs-sm); color: var(--muted); margin-left: var(--s-2); }
 .mrow-budget .rail-meter { display: block; margin-top: var(--s-2); }
-.mrow-actions { display: flex; justify-content: flex-end; }
+/* status, then the one action a row can take */
+.mrow-end { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); }
 .mrow.is-revoked { color: var(--muted); }
 .mrow.is-revoked .seal { filter: grayscale(1); opacity: .5; }
 /* the seal: a small print of the card's own rosette, so each row points back to its card */
@@ -1284,7 +1297,7 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
   .agent-rail { grid-column: 1 / -1; position: static; order: -1; gap: var(--s-4); }
   .agent-rail .rail-how { display: none; }
   .agent-rail .rail-card .kv { display: none; }
-  .home-main, .home-side, .split-main, .panel-vault, .ids-panel, .lab .attacks { grid-column: 1 / -1; }
+  .home-main, .home-side, .split-main, .panel-vault, .ids-panel, .lab .attacks, .mandate-card, .record { grid-column: 1 / -1; }
   /* stacked, what needs you comes first whenever something is waiting */
   .home-side:has(.need) { order: -1; }
   .panel-vault { position: static; }
@@ -1335,8 +1348,9 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
   .appr .art { width: 48px; height: 48px; grid-row: auto; }
   .appr-actions { grid-column: 1 / -1; } .appr-actions .btn { flex: 1; }
   .appr-amt { font-size: var(--fs-xl); }
-  .mrow { grid-template-columns: 44px minmax(0, 1fr) auto; }
-  .mrow-budget { grid-column: 2 / -1; } .mrow > .status { grid-row: 1; grid-column: 3; } .mrow-actions { grid-column: 2 / -1; justify-content: flex-start; }
+  .mrow { grid-template-columns: 44px minmax(0, 1fr); }
+  .mrow-budget, .mrow-end { grid-column: 2 / -1; } .mrow-end { justify-content: flex-start; }
+  .facts > div { padding: var(--s-3) var(--s-4); }
   .lab .a-out { display: none; }
   .row .checks4 { display: none; }
   .checks-row { margin: var(--s-8) 0; }
