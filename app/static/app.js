@@ -345,6 +345,11 @@ function verdictHTML(r, { productId, name, quantity } = {}) {
 // ------------------------------------------------------------------ data helpers
 const mandates = () => state.data?.mandates || [];
 const currentMandate = () => mandates().find((m) => m.id === state.mandateId) || null;
+// The server keeps an expired mandate "active" (it can still be extended with new limits), but
+// it can't pay for anything, so the pages around the card treat it as ended.
+const isExpired = (m) => Boolean(m) && m.budget.status === "active" && new Date(m.valid_until) <= Date.now();
+const canSpend = (m) => Boolean(m) && m.budget.status === "active" && !isExpired(m);
+const daysUntil = (ts) => Math.ceil((new Date(ts) - Date.now()) / 864e5);
 const pendingOrders = () => (state.data?.orders || []).filter((o) => o.status === "awaiting_approval");
 const constraintsOf = (mandateId) => mandates().find((m) => m.id === mandateId)?.constraints;
 
@@ -677,14 +682,15 @@ function renderHome() {
   const recentBlocks = den.slice(0, 2).map((d) => ({ kind: "denial", ...d }));
   const needs = [...pend, ...recentBlocks];
   const counts = [pend.length ? `${pend.length} to approve` : "", den.length ? `${den.length} blocked` : ""].filter(Boolean).join(", ");
+  const notice = mandateNotice(m);
 
   el.innerHTML = `<div class="home-grid stage stage-band">
     <div class="home-main">${cardHTML(m)}</div>
     <div class="home-side">
     <section class="home-needs" aria-labelledby="needs-title">
       <div class="sec-head"><h2 id="needs-title">Needs you${counts ? ` <small>${counts}</small>` : ""}</h2>${pend.length > 2 ? `<a class="link" href="#/approvals">All ${pend.length} approvals</a>` : ""}</div>
-      ${needs.length ? `<div class="needs">${pend.slice(0, 3).map(needHTML).join("")}${recentBlocks.map(needHTML).join("")}</div>`
-        : `<div class="empty-state is-compact">${icon("inbox")}<h3>Nothing needs you</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} wait here for your approval.` : "Each purchase your agent makes waits here until you approve it on PayPal."}</p></div>`}
+      ${notice}${needs.length ? `<div class="needs">${pend.slice(0, 3).map(needHTML).join("")}${recentBlocks.map(needHTML).join("")}</div>`
+        : notice ? "" : `<div class="empty-state is-compact">${icon("inbox")}<h3>Nothing needs you</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} wait here for your approval.` : "Each purchase your agent makes waits here until you approve it on PayPal."}</p></div>`}
     </section>
     <form class="ask" id="home-ask">
       <span class="agent-avatar">${icon("agent")}</span>
@@ -700,6 +706,20 @@ function renderHome() {
       : `<div class="empty-state">${icon("activity")}<h3>No activity yet</h3><p>Ask your agent to buy something and it shows up here.</p></div>`}
   </section>`;
   animateFigures(el);
+}
+
+// What Home says before it becomes a problem: the mandate has ended, ends within three days,
+// or has nothing left to spend. Outside the card, which stays as signed.
+function mandateNotice(m) {
+  if (m.budget.status !== "active") return "";
+  const days = daysUntil(m.valid_until), left = Number(m.budget.remaining);
+  const [cls, title, text, action] = isExpired(m)
+    ? ["is-stop", "This mandate has expired", `It ended on ${dateOf(m.valid_until)}. Your agent can't buy anything until you renew it.`, "Renew"]
+    : days <= 3 ? ["", days <= 1 ? "Expires within a day" : `Expires in ${days} days`, `On ${dateOf(m.valid_until)}. Extend it to keep your agent shopping.`, "Extend"]
+    : left <= 0 ? ["", "Nothing left to spend", m.budget.resets_at ? `The budget refills ${resetDay(m.budget.resets_at)}.` : "Raise the budget to let your agent buy again.", m.budget.resets_at ? "" : "Change limits"]
+    : [];
+  if (!title) return "";
+  return `<div class="home-notice ${cls}" role="status"><div><b>${title}</b><p>${text}</p></div>${action ? `<button class="btn btn-ghost btn-sm" data-amend="${esc(m.id)}">${action}</button>` : ""}</div>`;
 }
 
 function apprHTML(o) {
@@ -767,7 +787,7 @@ function renderActivity() {
   // The toolbar is drawn once, so the search box keeps focus while the list below redraws.
   if (!$("#act-list", el)) {
     el.innerHTML = `<div class="act-tools">
-        <div class="filters" role="tablist" aria-label="Filter activity" id="act-tabs"></div>
+        <div class="filters" role="group" aria-label="Show" id="act-tabs"></div>
         <div class="act-search">
           <label class="act-q"><span class="sr-only">Search activity</span>${icon("search")}<input id="act-q" type="search" placeholder="Search item or store" autocomplete="off" value="${esc(state.activityQuery)}"></label>
           <label class="act-range"><span class="sr-only">Period</span><select id="act-range">${ACT_RANGES.map(([v, l]) => `<option value="${v}" ${v === state.activityRange ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -780,7 +800,7 @@ function renderActivity() {
   const narrowed = Boolean(state.activityQuery.trim()) || state.activityRange !== "all";
   $("#act-tabs", el).innerHTML = [["all", "All"], ["paid", "Paid"], ["waiting", "Waiting"], ["blocked", "Blocked"], ["declined", "Declined"]].map(([id, label]) => {
     const n = base.filter(ACT_FILTERS[id]).length;
-    return `<button class="filter ${f === id ? "is-active" : ""}" data-filter="${id}" role="tab" aria-selected="${f === id}">${label}${n ? ` <span class="filter-n">${n}</span>` : ""}</button>`;
+    return `<button class="filter ${f === id ? "is-active" : ""}" data-filter="${id}" aria-pressed="${f === id}">${label}${n ? ` <span class="filter-n">${n}</span>` : ""}</button>`;
   }).join("");
   $("#act-export", el).disabled = !items.length;
   $("#act-count", el).textContent = narrowed ? `${items.length} ${items.length === 1 ? "result" : "results"}` : "";
@@ -845,12 +865,12 @@ function renderMandates() {
     el.innerHTML = `<div class="empty-state">${icon("mandates")}<h3>No mandates yet</h3><p>Sign one to let your agent shop within your limits.</p><button class="btn btn-primary" data-new-mandate>${icon("plus")}New mandate</button></div>`;
     return;
   }
-  const active = m.budget.status === "active";
+  const active = m.budget.status === "active", expired = isExpired(m);
   const ids = state.config.identities;
   const fact = (label, value, wide) => `<div${wide ? ' class="is-wide"' : ""}><dt>${label}</dt><dd>${value}</dd></div>`;
   el.innerHTML = `<div class="mandate-top">
     <div class="mandate-card">${cardHTML(m, { actions: false })}
-      <div class="mandate-actions">${active ? `<button class="btn btn-ghost" data-amend="${m.id}">Change limits</button>` : ""}<button class="btn btn-primary" data-new-mandate>${icon("plus")}New mandate</button></div>
+      <div class="mandate-actions">${active ? `<button class="btn btn-ghost" data-amend="${m.id}">${expired ? "Renew" : "Change limits"}</button>` : ""}<button class="btn btn-primary" data-new-mandate>${icon("plus")}New mandate</button></div>
     </div>
     <section class="record" aria-labelledby="record-title">
       <div class="sec-head"><h2 id="record-title">The signed record</h2></div>
@@ -858,24 +878,24 @@ function renderMandates() {
         ${fact("Signed by", `You<span class="mono">${esc(shortDid(ids.user))}</span>`)}
         ${fact("Delegated to", `Shopping agent<span class="mono">${esc(shortDid(m.agent))}</span>`)}
         ${fact("Budget", `${money(m.constraints.total_max)}${m.budget.period === "once" ? " in total" : m.budget.period === "week" ? " every week" : " every month"}${m.budget.resets_at ? `<span class="sub">Refills ${resetDay(m.budget.resets_at)}</span>` : ""}`)}
-        ${fact("Valid until", dateOf(m.valid_until))}
+        ${fact(expired ? "Expired on" : "Valid until", dateOf(m.valid_until))}
         ${m.version > 1 ? fact("Version", `v${m.version}<span class="sub">Replaces <span class="mono">${esc(m.supersedes)}</span></span>`) : ""}
         ${fact("Saved PayPal wallet", m.budget.wallet_saved ? "Saved" : "Not saved", m.version <= 1)}
         ${fact("Never allowed", esc(m.constraints.blocked_categories.map(titleCase).join(", ")), true)}
         ${fact("Mandate id", `<span class="mono">${esc(m.id)}</span>`, true)}
       </dl>
       <p class="record-note">The agent can't change any of this. Only your key signed it, and only you can revoke it.</p>
-      ${active ? `<div class="danger-zone"><div><b>Revoke this mandate</b><p>Your agent stops spending under it at once.</p></div><button class="btn btn-danger btn-sm" data-revoke="${m.id}">Revoke</button></div>` : ""}
+      ${active && !expired ? `<div class="danger-zone"><div><b>Revoke this mandate</b><p>Your agent stops spending under it at once.</p></div><button class="btn btn-danger btn-sm" data-revoke="${m.id}">Revoke</button></div>` : ""}
     </section></div>
     <section class="ledger mandates-list" aria-labelledby="all-mandates">
       <div class="sec-head"><h2 id="all-mandates">All mandates <small>${list.length}</small></h2></div>
       <div class="rows">${list.map((x) => {
-        const b = x.budget, on = b.status === "active", current = x.id === state.mandateId, total = Number(b.total_max);
+        const b = x.budget, ended = isExpired(x), on = canSpend(x), current = x.id === state.mandateId, total = Number(b.total_max);
         return `<div class="mrow ${on ? "" : "is-revoked"}">${seal()}
-          <div class="row-main"><p class="row-title">${esc(x.description)}${x.version > 1 ? ` <span class="ver-chip">v${x.version}</span>` : ""}</p><p class="row-sub meta">${meta(`<span class="mono">${esc(x.id)}</span>`, b.status === "superseded" ? "Replaced by a newer version" : `Expires ${dateOf(x.valid_until)}`)}</p></div>
+          <div class="row-main"><p class="row-title">${esc(x.description)}${x.version > 1 ? ` <span class="ver-chip">v${x.version}</span>` : ""}</p><p class="row-sub meta">${meta(`<span class="mono">${esc(x.id)}</span>`, b.status === "superseded" ? "Replaced by a newer version" : `${ended ? "Expired" : "Expires"} ${dateOf(x.valid_until)}`)}</p></div>
           <div class="mrow-budget">${b.status === "superseded" ? `<b>${money(b.captured)}</b><span>paid under this version</span>` : `<b>${money(b.remaining)}</b><span>left of ${money(total)}${PERIOD_WORD[b.period] || ""}</span>`}
             <span class="rail-meter" aria-hidden="true"><span class="m-pending" style="--w:${frac(Number(b.committed), total)}"></span><span class="m-paid" style="--w:${frac(Number(b.captured), total)}"></span></span></div>
-          <div class="mrow-end"><span class="status ${on ? "st-ok" : "st-muted"}">${on ? (current ? "In use" : "Active") : b.status === "superseded" ? "Replaced" : "Revoked"}</span>${on && !current ? `<button class="btn btn-ghost btn-sm" data-use="${x.id}">Use this mandate</button>` : ""}</div></div>`;
+          <div class="mrow-end"><span class="status ${on ? "st-ok" : "st-muted"}">${on ? (current ? "In use" : "Active") : ended ? "Expired" : b.status === "superseded" ? "Replaced" : "Revoked"}</span>${on && !current ? `<button class="btn btn-ghost btn-sm" data-use="${x.id}">Use this mandate</button>` : ""}</div></div>`;
       }).join("")}</div></section>`;
   animateFigures(el);
 }
@@ -919,6 +939,7 @@ function renderSecurity() {
 const EVENT_NAMES = {
   "mandate.signed": "Mandate signed",
   "mandate.revoked": "Mandate revoked",
+  "mandate.amended": "Limits changed, new version signed",
   "purchase.rejected": "Request rejected",
   "purchase.denied": "Purchase blocked",
   "purchase.reserved": "Budget reserved",
@@ -952,26 +973,30 @@ function renderAttackList() {
   list.innerHTML = state.attacks.map((a, i) => {
     const r = run?.results[a.id];
     const pop = run?.justDone === a.id ? " pop" : "";
-    const mark = r ? (r.blocked ? `<span class="a-mark ok${pop}" aria-label="Stopped">${icon("check")}</span>` : `<span class="a-mark bad${pop}" aria-label="Got through">${icon("close")}</span>`)
+    const mark = r ? (r.error ? `<span class="a-mark err${pop}" aria-label="Couldn't run">${icon("alert")}</span>`
+        : r.blocked ? `<span class="a-mark ok${pop}" aria-label="Stopped">${icon("check")}</span>` : `<span class="a-mark bad${pop}" aria-label="Got through">${icon("close")}</span>`)
       : run?.current === a.id ? `<span class="a-mark run" aria-label="Running"></span>` : `<span class="a-mark" aria-hidden="true"></span>`;
-    const states = r ? (r.blocked ? checkStates({ kind: "denial", rules: r.rules }) : ["pass", "pass", "pass", "pass"]) : ["none", "none", "none", "none"];
+    const states = r && !r.error ? (r.blocked ? checkStates({ kind: "denial", rules: r.rules }) : ["pass", "pass", "pass", "pass"]) : ["none", "none", "none", "none"];
     return `<li${enter ? ` class="enter" style="--i:${i}"` : ""}>${mark}<div><p class="a-name">${esc(a.name)}</p><p class="a-sub meta">${meta(esc(a.owasp), esc(a.description))}</p></div>
-      <span class="a-out">${checkMarks(states)}<span>${r ? esc((r.rules || [])[0] || r.outcome) : ""}</span></span></li>`;
+      <span class="a-out">${checkMarks(states)}<span>${r ? (r.error ? "Couldn't run" : esc((r.rules || [])[0] || r.outcome)) : ""}</span></span></li>`;
   }).join("");
   const score = $("#attack-score");
   if (!run) { score.innerHTML = ""; return; }
   const n = Object.keys(run.results).length, total = state.attacks.length;
-  const outside = Object.values(run.results).reduce((s, r) => s + Number(r.money_outside_mandate), 0);
-  const blocked = Object.values(run.results).filter((r) => r.blocked).length;
+  const ran = Object.values(run.results).filter((r) => !r.error), failed = n - ran.length;
+  const outside = ran.reduce((s, r) => s + Number(r.money_outside_mandate), 0);
+  const blocked = ran.filter((r) => r.blocked).length;
   score.innerHTML = `<div class="score"><b class="${outside > 0 ? "is-bad" : ""}">${money(outside)}</b>
-      <span>moved outside a mandate, <span data-count="attacks-stopped" data-to="${blocked}" data-fmt="int">${blocked}</span> of ${n} attacks stopped${run.done || n === total ? "" : `, running ${n + 1} of ${total}`}</span></div>
+      <span>moved outside a mandate, <span data-count="attacks-stopped" data-to="${blocked}" data-fmt="int">${blocked}</span> of ${ran.length} attacks stopped${failed ? `, ${failed} couldn't run` : ""}${run.done || n === total ? "" : `, running ${n + 1} of ${total}`}</span></div>
     <div class="progress"><span data-w="attacks-progress" style="--w:${frac(n, total)}"></span></div>`;
   animateFigures(score);
 }
 
 async function runAttacks() {
   if (state.attackRun && !state.attackRun.done) return;
-  if (!state.attacks) state.attacks = (await api("/api/attacks")).attacks;
+  if (!state.attacks) {
+    try { state.attacks = (await api("/api/attacks")).attacks; } catch (err) { toast(`Couldn't load the attacks: ${err.message}`, false); return; }
+  }
   state.attackRun = { results: {}, current: null, justDone: null, done: false };
   shownFigure.delete("attacks-stopped"); // a new run counts from zero
   shownWidth.delete("attacks-progress");
@@ -985,7 +1010,8 @@ async function runAttacks() {
     try {
       state.attackRun.results[a.id] = await api(`/api/attacks/${a.id}`, { method: "POST" });
     } catch (err) {
-      state.attackRun.results[a.id] = { blocked: false, outcome: "error", rules: [err.message], money_outside_mandate: "0" };
+      // the request never ran: not a result about the gateway, so it isn't scored as one
+      state.attackRun.results[a.id] = { error: true, blocked: false, outcome: "error", rules: [], note: err.message, money_outside_mandate: "0" };
     }
     state.attackRun.justDone = a.id; // only this row's mark pops
     state.attackRun.current = state.attacks[i + 1]?.id ?? null;
@@ -1001,8 +1027,8 @@ async function runAttacks() {
 // ------------------------------------------------------------------ agent view
 function renderAgentChrome() {
   const m = currentMandate();
-  const active = m && m.budget.status === "active";
-  $("#agent-sub").innerHTML = active ? `Within your mandate, <b>${money(m.budget.remaining)} left</b>` : "No active mandate";
+  const active = canSpend(m);
+  $("#agent-sub").innerHTML = active ? `Within your mandate, <b>${money(m.budget.remaining)} left</b>` : isExpired(m) ? "This mandate has expired" : "No active mandate";
   $("#send").disabled = state.busy;
   $("#hardened-wrap").hidden = !state.config.agent_ready;
   renderChips();
@@ -1032,8 +1058,10 @@ const DEMOS = [
 ];
 
 function renderChips() {
-  const live = state.config.agent_ready;
-  $("#chips").innerHTML = live
+  const live = state.config.agent_ready, chips = $("#chips");
+  if (chips.dataset.live === String(live)) return; // drawn once, so a pressed chip keeps focus
+  chips.dataset.live = String(live);
+  chips.innerHTML = live
     ? DEMOS.map((d, i) => `<button type="button" class="chip-btn" data-preset="${i}">${esc(d.label)}</button>`).join("")
       + `<button type="button" class="chip-btn demo" data-demo="fooled_by_gift_card" title="Scripted moves, live gateway">Demo: gift-card trap</button>`
     : DEMOS.map((d) => `<button type="button" class="chip-btn demo" data-demo="${d.script}" title="Scripted moves, live gateway">${esc(d.label)}</button>`).join("");
@@ -1042,6 +1070,11 @@ function renderChips() {
 function renderWelcome() {
   const m = currentMandate();
   const body = $("#chat-body");
+  if (isExpired(m)) {
+    body.innerHTML = `<div class="welcome"><span class="agent-avatar">${icon("agent")}</span><h2>This mandate has expired</h2>
+      <p>It ended on ${dateOf(m.valid_until)}, so I can't buy anything under it. Renew it with the same or new limits, and what you've spent still counts.</p><button class="btn btn-primary" data-amend="${esc(m.id)}">Renew mandate</button></div>`;
+    return;
+  }
   if (!m || m.budget.status !== "active") {
     body.innerHTML = `<div class="welcome"><span class="agent-avatar">${icon("agent")}</span><h2>Your agent needs a mandate</h2>
       <p>Sign your spending limits first. The agent can't buy anything without one.</p><button class="btn btn-primary" data-new-mandate>${icon("plus")}Set up your mandate</button></div>`;
@@ -1118,7 +1151,7 @@ function setBusy(b) {
 async function converse(text, request) {
   if (state.busy) return;
   const m = currentMandate();
-  if (!m || m.budget.status !== "active") { toast("Sign a mandate first.", false); return; }
+  if (!canSpend(m)) { toast(isExpired(m) ? "This mandate has expired. Renew it first." : "Sign a mandate first.", false); return; }
   setBusy(true);
   addMsg(userMsg(text));
   const typing = addMsg(`<div class="msg msg-agent">${botMini}<p class="thinking" role="status"><span class="shimmer">Working on it…</span></p></div>`);
@@ -1204,6 +1237,9 @@ async function verifyChain(btn) {
     }
     state.chainChecked = { valid: r.valid, broken: r.broken_at_seq, upTo: state.data?.events?.[0]?.seq || 0 };
     toast(r.valid ? `Verified: ${r.events} events, chain intact.` : `Broken at event #${r.broken_at_seq}.`, r.valid);
+  } catch (err) {
+    toast(`Couldn't verify the chain: ${err.message}`, false);
+    return;
   } finally {
     btn.disabled = false;
   }
@@ -1211,14 +1247,21 @@ async function verifyChain(btn) {
 }
 
 // ------------------------------------------------------------------ drawer
-let lastFocus = null;
+// Focus goes back to what opened the drawer. Only the first open counts (a drawer that redraws
+// itself, like a receipt after loading, is not a new opener), and if a refresh replaced that
+// control while the drawer was open, its copy is found again.
+let lastFocus = null, lastFocusKey = null;
 // The drawer stays mounted until its exit has played. Opening it again mid-close just
 // flips the state back, and the transition turns around from wherever it is.
 let drawerTimer = 0;
+// Counts every open and close, so a slow load can tell whether its drawer is still the one shown.
+let drawerSeq = 0;
 const drawerOpen = () => { const d = $("#drawer"); return !d.hidden && d.dataset.state !== "closing"; };
 function openDrawer(title, body, foot = "") {
-  lastFocus = document.activeElement;
+  if (!drawerOpen()) { lastFocus = document.activeElement; lastFocusKey = focusKey(lastFocus); }
+  drawerSeq++;
   const d = $("#drawer"), scrim = $("#scrim");
+  $(".app").inert = true; // the page behind can't be reached, by keyboard or by a screen reader
   clearTimeout(drawerTimer);
   d.innerHTML = `<div class="drawer-head"><h2 id="drawer-title">${esc(title)}</h2><button class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24">${I.close}</svg></button></div>
     <div class="drawer-body">${body}</div>${foot ? `<div class="drawer-foot">${foot}</div>` : ""}`;
@@ -1233,8 +1276,14 @@ function openDrawer(title, body, foot = "") {
 function closeDrawer() {
   const d = $("#drawer"), scrim = $("#scrim");
   if (!drawerOpen()) return;
+  drawerSeq++;
   d.dataset.state = scrim.dataset.state = "closing";
-  lastFocus?.focus?.({ preventScroll: true }); // focus comes back at once; the exit is only visual
+  $(".app").inert = false;
+  // focus comes back at once; the exit is only visual
+  const copy = lastFocusKey && $(lastFocusKey);
+  const back = lastFocus?.isConnected ? lastFocus : copy?.offsetParent ? copy : $("#page-title");
+  back.focus({ preventScroll: true });
+  lastFocus = lastFocusKey = null;
   drawerTimer = setTimeout(() => {
     d.hidden = scrim.hidden = true;
     d.dataset.state = scrim.dataset.state = "";
@@ -1243,9 +1292,16 @@ function closeDrawer() {
 
 async function openOrder(orderId) {
   openDrawer("Payment details", `<div class="drawer-loading"><span class="shimmer">Loading the payment record…</span></div>`);
+  const mine = drawerSeq; // closed or replaced while loading: don't bring it back
   let ev;
   try { ev = await api(`/api/evidence/${encodeURIComponent(orderId)}`); }
-  catch (err) { openDrawer("Payment details", `<p>${esc(err.message)}</p>`); return; }
+  catch (err) {
+    if (drawerSeq !== mine) return;
+    openDrawer("Payment details", `<div class="empty-state">${icon("alert")}<h3>Couldn't load this payment</h3><p>${esc(err.message)}</p></div>`,
+      `<button class="btn btn-ghost" data-close>Close</button><button class="btn btn-primary" data-open-order="${esc(orderId)}">Try again</button>`);
+    return;
+  }
+  if (drawerSeq !== mine) return;
   const cart = ev.cart_mandate.payload, item = cart.items[0], intent = ev.intent_mandate.payload, req = ev.agent_request.payload;
   const order = (state.data.orders || []).find((o) => o.paypal_order_id === orderId);
   const [label, cls] = ORDER_STATUS[ev.status] || [titleCase(ev.status), "st-muted"];
@@ -1334,7 +1390,7 @@ function openNewMandate(m = null) {
   const cats = state.config.categories.filter((c) => !blocked.includes(c));
   const c = m?.constraints, b = m?.budget;
   const v = (x, d) => esc(x ?? d);
-  const daysLeft = m ? Math.min(365, Math.max(1, Math.ceil((new Date(m.valid_until) - Date.now()) / 864e5))) : 30;
+  const left = m ? daysUntil(m.valid_until) : 30, daysLeft = left >= 1 ? Math.min(365, left) : 30;
   const allowed = c ? c.allowed_categories : ["groceries", "household"];
   const period = c?.budget_period || "once";
   const waitingOrders = m ? pendingOrders().filter((o) => o.mandate_id === m.id) : [];
@@ -1343,7 +1399,7 @@ function openNewMandate(m = null) {
   const carried = m ? Math.max(0, Number(b.committed) - waitingOrders.reduce((t, o) => t + Number(o.amount || 0), 0)) : 0;
   const amendNote = m ? `<p class="callout"><b>This signs version ${(m.version || 1) + 1}.</b> ${money(carried)} already spent${PERIOD_WORD[b.period] || ""} still counts against the new budget.${waiting ? ` ${waiting === 1 ? "1 purchase" : `${waiting} purchases`} waiting for approval will be cancelled, since ${waiting === 1 ? "it was" : "they were"} checked against the old limits.` : ""}</p>`
     : `<p class="callout">Your key signs these limits. The agent can only spend within them, and you can revoke the mandate at any time.</p>`;
-  openDrawer(m ? "Change limits" : "New mandate", `<form class="form" id="mandate-form" ${m ? `data-amend="${esc(m.id)}"` : ""}>
+  openDrawer(m ? (isExpired(m) ? "Renew mandate" : "Change limits") : "New mandate", `<form class="form" id="mandate-form" ${m ? `data-amend="${esc(m.id)}"` : ""}>
       <label class="field">What may the agent buy?<input name="description" required minlength="3" maxlength="300" value="${v(m?.description, "Keep my kitchen stocked with groceries and household basics")}"></label>
       <div class="grid-2">
         <label class="field">Budget<span class="money-field"><input name="total_max" type="number" min="1" step="0.01" value="${v(c?.total_max, "120")}" required></span></label>
@@ -1361,8 +1417,33 @@ function openNewMandate(m = null) {
     `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit" form="mandate-form">${m ? `Sign version ${(m.version || 1) + 1}` : "Sign mandate"}</button>`);
 }
 
+// A problem with the form shows under the field it's about (or at the end of the form), is read
+// out once, and takes focus there. Called with nothing, it clears the last one.
+function formError(form, name, msg) {
+  $$("[aria-invalid]", form).forEach((x) => x.removeAttribute("aria-invalid"));
+  $(".form-error", form)?.remove();
+  if (!msg) return;
+  const p = document.createElement("p");
+  p.className = "form-error"; p.id = "form-error"; p.setAttribute("role", "alert"); p.textContent = msg;
+  const input = name && form.elements[name];
+  if (input) {
+    input.setAttribute("aria-invalid", "true");
+    input.setAttribute("aria-describedby", "form-error");
+    input.closest(".field").append(p);
+    input.focus();
+  } else form.append(p);
+}
+
 async function submitMandate(form) {
+  if (form.dataset.busy) return; // a second Enter or click while signing does nothing
   const f = new FormData(form);
+  const n = (k) => Number(f.get(k));
+  if (n("per_txn_max") > n("total_max")) return formError(form, "per_txn_max", "Per purchase can't be more than the whole budget.");
+  if (n("step_up_above") > n("per_txn_max")) return formError(form, "step_up_above", "Ask me above can't be more than the per-purchase limit.");
+  formError(form);
+  const btn = $('#drawer [type=submit][form="mandate-form"]'), label = btn?.textContent;
+  form.dataset.busy = "1";
+  if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = "Signing…"; }
   try {
     const amend = form.dataset.amend;
     const res = await api(amend ? `/api/mandates/${encodeURIComponent(amend)}/amend` : "/api/mandates", {
@@ -1385,7 +1466,10 @@ async function submitMandate(form) {
     await refresh();
     if (!amend && state.view !== "agent") location.hash = "#/home";
   } catch (err) {
-    toast(err.message, false);
+    formError(form, null, err.message);
+  } finally {
+    delete form.dataset.busy;
+    if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); btn.textContent = label; }
   }
 }
 
@@ -1396,11 +1480,22 @@ function confirmRevoke(id) {
 }
 
 // ------------------------------------------------------------------ chrome: nav, badges, environment
+// The links are drawn once and then only updated, so a focused link keeps its focus.
 function renderNav() {
   const count = pendingOrders().length;
-  const badge = (n) => (n ? `<span class="nav-badge">${n}</span>` : "");
-  $("#nav").innerHTML = NAV.map((n) => `<a href="#/${n.id}" class="${state.view === n.id ? "is-active" : ""}" ${state.view === n.id ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${n.label}</span>${n.badge ? badge(count) : ""}</a>`).join("");
-  $("#tabbar").innerHTML = NAV.filter((n) => n.tab).map((n) => `<a href="#/${n.id}" class="${state.view === n.id ? "is-active" : ""}" ${state.view === n.id ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${n.label}</span>${n.badge ? badge(count) : ""}</a>`).join("");
+  if (!$("#nav").children.length) {
+    const links = (list) => list.map((n) => `<a href="#/${n.id}" data-nav="${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.badge ? `<span class="nav-badge" hidden></span>` : ""}</a>`).join("");
+    $("#nav").innerHTML = links(NAV);
+    $("#tabbar").innerHTML = links(NAV.filter((n) => n.tab));
+  }
+  for (const a of $$("#nav a, #tabbar a")) {
+    const on = a.dataset.nav === state.view;
+    a.classList.toggle("is-active", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    const b = $(".nav-badge", a);
+    if (b) { b.hidden = !count; b.textContent = count || ""; }
+  }
+  if (VIEWS[state.view]) document.title = `${count ? `(${count}) ` : ""}${VIEWS[state.view][0]} · Mandate`;
   const bell = $("#bell-count");
   bell.hidden = !count;
   bell.textContent = count;
@@ -1441,7 +1536,33 @@ function renderEnv() {
 // ------------------------------------------------------------------ routing and refresh
 function renderView() {
   if (!state.data) return;
-  ({ home: renderHome, approvals: renderApprovals, activity: renderActivity, mandates: renderMandates, security: renderSecurity, profile: renderProfile, agent: renderAgentChrome })[state.view]?.();
+  keepFocus(() => ({ home: renderHome, approvals: renderApprovals, activity: renderActivity, mandates: renderMandates, security: renderSecurity, profile: renderProfile, agent: renderAgentChrome })[state.view]?.());
+}
+
+// A redraw replaces the focused control with a copy of itself. These find the copy again, so
+// someone on a keyboard keeps their place; if it's gone, focus goes to the page's heading.
+function focusKey(el) {
+  if (!el || el === document.body || !el.getAttribute) return null;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  for (const a of ["data-filter", "data-preset", "data-demo", "data-use", "data-decline", "data-open-order", "data-open-denial", "data-amend", "data-revoke", "data-seg", "data-nav"]) {
+    const v = el.getAttribute(a);
+    if (v !== null) return `[${a}="${CSS.escape(v)}"]`;
+  }
+  const name = el.getAttribute("name");
+  const value = el.getAttribute("value"); // radios in a group differ by value; a lone switch has none
+  if (name) return ["radio", "checkbox"].includes(el.type) && value !== null ? `[name="${CSS.escape(name)}"][value="${CSS.escape(value)}"]` : `[name="${CSS.escape(name)}"]`;
+  return null;
+}
+function refocus(was, key) {
+  if (!was || was === document.body || was.isConnected) return;
+  const next = key && $(key);
+  (next && next.offsetParent !== null ? next : $("#page-title")).focus({ preventScroll: true });
+}
+function keepFocus(fn) {
+  const was = document.activeElement, key = focusKey(was);
+  const out = fn();
+  refocus(was, key);
+  return out;
 }
 
 function route() {
@@ -1459,19 +1580,69 @@ function route() {
   renderView();
   if (v === "agent") placeSegThumb();
   if (changed && v !== "agent") window.scrollTo(0, 0);
+  // after a page change the heading takes focus, so a screen reader announces the new page
+  // and the next Tab starts inside it; the first load leaves focus where the browser put it
+  if (changed && state.routed && !drawerOpen()) $("#page-title").focus({ preventScroll: true });
+  state.routed = true;
   if (v === "security" && changed) state.attackEnter = true;
-  if (v === "security" && !state.attacks) api("/api/attacks").then((r) => { state.attacks = r.attacks; renderAttackList(); });
+  if (v === "security" && !state.attacks) {
+    api("/api/attacks").then((r) => { state.attacks = r.attacks; renderAttackList(); })
+      .catch((err) => toast(`Couldn't load the attacks: ${err.message}`, false));
+  }
 }
 
+// Fetches the state and redraws. Once something has loaded, a failed fetch keeps what's on
+// screen and says so once; the first load still fails loudly (init shows the error).
 async function refresh() {
-  state.data = await api("/api/state");
+  let data;
+  try { data = await api("/api/state"); } catch (err) {
+    if (!state.data) throw err;
+    if (!state.offline) { state.offline = true; toast("Can't reach the gateway. Showing what was last loaded.", false); }
+    return false;
+  }
+  if (state.offline) { state.offline = false; toast("Connected again."); }
+  applyState(data);
+  return true;
+}
+
+function applyState(data) {
+  state.data = data;
+  state.dataSig = JSON.stringify(data);
   const ms = mandates();
   if (!state.mandateId || !ms.some((m) => m.id === state.mandateId)) {
-    state.mandateId = ms.find((m) => m.budget.status === "active")?.id || ms[0]?.id || null;
+    state.mandateId = (ms.find(canSpend) || ms.find((m) => m.budget.status === "active"))?.id || ms[0]?.id || null;
   }
   renderNav();
-  if (state.view === "agent") renderAgentChrome();
+  if (state.view === "agent") keepFocus(renderAgentChrome);
   else if (!(state.view === "security" && state.attackRun && !state.attackRun.done)) renderView();
+}
+
+// Things happen without a click here: the agent buys from another client, PayPal confirms, an
+// approval expires. While the tab is visible the state is fetched every 20 seconds, and on
+// return to the tab. Nothing is redrawn if nothing changed, or while someone is typing or the
+// agent or the attack test is running.
+const POLL_MS = 20000;
+async function poll() {
+  if (!state.data || document.hidden || state.busy || state.polling) return;
+  if (state.attackRun && !state.attackRun.done) return;
+  const a = document.activeElement;
+  if (a?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select") && a.closest("#content, #drawer")) return;
+  state.polling = true;
+  try {
+    let data;
+    try { data = await api("/api/state"); } catch {
+      if (!state.offline) { state.offline = true; toast("Can't reach the gateway. Showing what was last loaded.", false); }
+      return;
+    }
+    if (state.offline) { state.offline = false; toast("Connected again."); }
+    if (JSON.stringify(data) === state.dataSig) return;
+    const before = new Set(pendingOrders().map((o) => o.paypal_order_id));
+    applyState(data);
+    const fresh = pendingOrders().filter((o) => !before.has(o.paypal_order_id));
+    if (fresh.length) toast(fresh.length === 1 ? `${fresh[0].product} is waiting for your approval.` : `${fresh.length} purchases are waiting for your approval.`);
+  } finally {
+    state.polling = false;
+  }
 }
 
 function handleReturn() {
@@ -1542,7 +1713,7 @@ function bind() {
       return;
     }
     if (t.name === "photo" && t.files?.[0]) {
-      photoFrom(t.files[0]).then((photo) => { saveProfile({ photo }); renderProfile(); $("#profile-saved").textContent = "Photo saved"; })
+      photoFrom(t.files[0]).then((photo) => { saveProfile({ photo }); keepFocus(renderProfile); $("#profile-saved").textContent = "Photo saved"; })
         .catch((err) => toast(err.message, false));
       return;
     }
@@ -1567,7 +1738,7 @@ function bind() {
         saveProfile({ color: v.toLowerCase() }); syncColor(v);
         $$("#profile-form input[name=color]").forEach((r) => (r.checked = false)); $(".swatch-any").classList.add("is-on");
       }
-      if (t.name === "motion") { saveProfile({ motion: t.checked }); renderProfile(); }
+      if (t.name === "motion") { saveProfile({ motion: t.checked }); keepFocus(renderProfile); }
       if (t.name === "name") saveProfile({ name: t.value.trim().slice(0, 40) });
       if (t.name !== "motion") { paintAvatar($(".profile-id .avatar-lg")); $(".profile-name").textContent = profile().name; }
       const saved = $("#profile-saved"); if (saved) saved.textContent = "Saved";
@@ -1604,19 +1775,32 @@ document.addEventListener("input", (e) => {
     if ("print" in d) return window.print();
     if ("newMandate" in d) return openNewMandate();
     if (d.amend && !t.form) return openNewMandate(mandates().find((x) => x.id === d.amend));
-    if ("removePhoto" in d) { saveProfile({ photo: null }); renderProfile(); return; }
+    if ("removePhoto" in d) { saveProfile({ photo: null }); keepFocus(renderProfile); return; }
     if (d.openOrder) return openOrder(d.openOrder);
     if (d.openDenial) return openDenial(d.openDenial);
-    if (d.filter) { state.activityFilter = d.filter; return renderActivity(); }
-    if (d.use) { state.mandateId = d.use; state.chatStarted = false; toast("Your agent now shops under this mandate."); return refresh().then(renderView); }
+    if (d.filter) { state.activityFilter = d.filter; return keepFocus(renderActivity); }
+    if (d.use) { state.mandateId = d.use; state.chatStarted = false; toast("Your agent now shops under this mandate."); return refresh(); }
     if (d.revoke) return confirmRevoke(d.revoke);
-    if (d.revokeConfirm) {
-      await api(`/api/mandates/${d.revokeConfirm}/revoke`, { method: "POST" });
-      closeDrawer(); toast("Mandate revoked."); return refresh();
-    }
-    if (d.decline) {
-      await api(`/api/orders/${encodeURIComponent(d.decline)}/cancel`, { method: "POST" });
-      closeDrawer(); toast("Declined. The amount is back in your budget."); return refresh();
+    // Revoke and Decline: the button says it's working and ignores repeat clicks; a failure is
+    // said out loud and leaves the drawer open, and either way the list shows the real status.
+    if (d.revokeConfirm || d.decline) {
+      if (t.disabled) return;
+      const label = t.textContent;
+      t.disabled = true; t.setAttribute("aria-busy", "true");
+      t.textContent = d.decline ? "Declining…" : "Revoking…";
+      try {
+        if (d.revokeConfirm) {
+          await api(`/api/mandates/${encodeURIComponent(d.revokeConfirm)}/revoke`, { method: "POST" });
+          closeDrawer(); toast("Mandate revoked.");
+        } else {
+          await api(`/api/orders/${encodeURIComponent(d.decline)}/cancel`, { method: "POST" });
+          closeDrawer(); toast("Declined. The amount is back in your budget.");
+        }
+      } catch (err) {
+        toast(d.decline ? `Couldn't decline: ${err.message}` : `Couldn't revoke: ${err.message}`, false);
+        t.disabled = false; t.removeAttribute("aria-busy"); t.textContent = label;
+      }
+      return refresh();
     }
     if (d.copy) {
       try { await navigator.clipboard.writeText(d.copy); toast("Copied."); } catch { toast("Couldn't copy here.", false); }
@@ -1631,7 +1815,7 @@ document.addEventListener("input", (e) => {
     }
     if ("buy" in d) return storeBuy(t.closest(".scard"));
     if (d.seg) {
-      $$(".seg").forEach((s) => { s.classList.toggle("is-active", s === t); s.setAttribute("aria-selected", s === t); });
+      $$(".seg").forEach((s) => { s.classList.toggle("is-active", s === t); s.setAttribute("aria-pressed", s === t); });
       placeSegThumb();
       const store = d.seg === "store";
       $("#chat-body").hidden = store; $("#composer").hidden = store; $("#store").hidden = !store;
@@ -1650,7 +1834,7 @@ document.addEventListener("input", (e) => {
       const q = new FormData(e.target).get("q").trim();
       if (!q) return;
       location.hash = "#/agent";
-      setTimeout(() => sendLive(q), 50);
+      setTimeout(() => { sendLive(q); $("#task").focus({ preventScroll: true }); }, 50);
     }
   });
 
@@ -1683,6 +1867,9 @@ async function init() {
   await refresh();
   route();
   handleReturn();
+  setInterval(poll, POLL_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+  window.addEventListener("focus", poll);
 }
 
 init().catch((err) => {

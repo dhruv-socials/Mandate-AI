@@ -49,7 +49,7 @@
 
     <div class="main">
       <main id="content" tabindex="-1">
-        <div class="page-title stage stage-band"><h1 id="page-title">Home</h1><p id="page-sub"></p></div>
+        <div class="page-title stage stage-band"><h1 id="page-title" tabindex="-1">Home</h1><p id="page-sub"></p></div>
         <section class="view" data-view="home" id="v-home">
           <div class="home-grid skeleton" aria-busy="true" aria-label="Loading">
             <div class="stack"><div class="sk sk-card"></div><div class="sk sk-ask"></div><div class="sk sk-list"></div></div>
@@ -61,10 +61,10 @@
           <div class="agent-layout">
             <div class="chat">
               <div class="chat-head">
-                <div class="segmented slide-host" role="tablist" aria-label="Agent view">
+                <div class="segmented slide-host" role="group" aria-label="Agent view">
                   <span class="slide-pill seg-thumb" id="seg-thumb" aria-hidden="true"></span>
-                  <button role="tab" class="seg is-active" aria-selected="true" data-seg="chat">Chat</button>
-                  <button role="tab" class="seg" aria-selected="false" data-seg="store">Store</button>
+                  <button type="button" class="seg is-active" aria-pressed="true" data-seg="chat" aria-controls="chat-body">Chat</button>
+                  <button type="button" class="seg" aria-pressed="false" data-seg="store" aria-controls="store">Store</button>
                 </div>
                 <p class="chat-sub" id="agent-sub">Spends only within your mandate</p>
               </div>
