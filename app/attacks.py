@@ -10,10 +10,10 @@ from __future__ import annotations
 import json
 import threading
 import uuid
-from dataclasses import dataclass, asdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 from decimal import Decimal
-from typing import Callable
 
 from .catalog import LocalCatalog
 from .config import settings

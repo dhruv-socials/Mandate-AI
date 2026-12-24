@@ -10,8 +10,18 @@ from app import attacks
 from app.crypto import Identity, SignatureError
 from app.gateway import CAPTURE_IN_FLIGHT
 from app.models import Constraints, PurchaseRequest, utcnow
-from tests.conftest import (ORDER_CAPTURED, ORDER_CREATED, answer, event_types, make_gateway, order_of, refused,
-                            sandbox, timeout, use_saved_wallet)
+from tests.conftest import (
+    ORDER_CAPTURED,
+    ORDER_CREATED,
+    answer,
+    event_types,
+    make_gateway,
+    order_of,
+    refused,
+    sandbox,
+    timeout,
+    use_saved_wallet,
+)
 
 
 def test_in_limit_purchase_needs_paypal_approval_then_captures(gw, mandate):

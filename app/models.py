@@ -7,7 +7,7 @@ PaymentMandate - derived by the gateway: hash-links intent and cart; its hash is
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -17,7 +17,7 @@ DEFAULT_BLOCKED_CATEGORIES = ["gift_cards", "crypto", "money_transfer", "prepaid
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Constraints(BaseModel):

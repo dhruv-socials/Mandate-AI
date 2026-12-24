@@ -20,11 +20,12 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Protocol
 
 import httpx
 
@@ -139,7 +140,7 @@ def build_order_body(cart: CartMandate, custom_id: str, *, vault_id: str | None,
 
 
 def _parse_order(data: dict) -> OrderResult:
-    approve = next((l["href"] for l in data.get("links", []) if l.get("rel") in ("payer-action", "approve")), None)
+    approve = next((link["href"] for link in data.get("links", []) if link.get("rel") in ("payer-action", "approve")), None)
     capture_id = None
     for pu in data.get("purchase_units", []):
         for cap in (pu.get("payments") or {}).get("captures", []) or []:
@@ -370,7 +371,7 @@ class MockPayPal:
         except sqlite3.IntegrityError:
             existing = self._get_by_request(o["request_id"])
             if existing is None:
-                raise PayPalError("Mock PayPal storage conflict", 409)
+                raise PayPalError("Mock PayPal storage conflict", 409) from None
             return existing
         return o
 

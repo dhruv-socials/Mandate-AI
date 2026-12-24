@@ -64,7 +64,9 @@ def client(tmp_path, monkeypatch) -> TestClient:
     """The real FastAPI app on a fresh DATA_DIR, in mock PayPal mode."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PAYPAL_MODE", "mock")
-    import app.config, app.container, app.main
+    import app.config
+    import app.container
+    import app.main
     importlib.reload(app.config)
     importlib.reload(app.container)
     importlib.reload(app.main)

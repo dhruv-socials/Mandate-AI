@@ -89,15 +89,15 @@ class Identity:
         self.did = did_from_public_key(private_key.public_key())
 
     @classmethod
-    def generate(cls, name: str) -> "Identity":
+    def generate(cls, name: str) -> Identity:
         return cls(name, Ed25519PrivateKey.generate())
 
     @classmethod
-    def from_private_bytes(cls, name: str, raw: bytes) -> "Identity":
+    def from_private_bytes(cls, name: str, raw: bytes) -> Identity:
         return cls(name, Ed25519PrivateKey.from_private_bytes(raw))
 
     @classmethod
-    def from_pem(cls, name: str, pem: bytes) -> "Identity":
+    def from_pem(cls, name: str, pem: bytes) -> Identity:
         """A PKCS8 PEM key, as older versions stored them in var/keys/ (see keystore.import_pem)."""
         key = serialization.load_pem_private_key(pem, password=None)
         if not isinstance(key, Ed25519PrivateKey):

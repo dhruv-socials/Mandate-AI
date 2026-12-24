@@ -1,6 +1,9 @@
 .git
 .env
 var
+.venv
+.ruff_cache
+.mypy_cache
 __pycache__
 .pytest_cache
 .hypothesis

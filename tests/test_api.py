@@ -40,7 +40,8 @@ def test_approve_flow_over_http(client):
 
 
 def test_pending_order_can_be_approved_after_restart(client):
-    import app.container, app.main
+    import app.container
+    import app.main
 
     m = _mandate(client)
     r = client.post("/api/purchase", json={"mandate_id": m, "product_id": "gro-rice-5kg", "quantity": 1}).json()

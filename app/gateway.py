@@ -19,7 +19,6 @@ from decimal import Decimal
 from typing import Any
 
 from .catalog import LocalCatalog, Merchant, UnknownProduct
-from .config import settings
 from .crypto import Identity, SignatureError, canonical_json, sha256_hex, verify_jws
 from .ledger import COMMITTED_STATES, Ledger
 from .models import CartMandate, Constraints, IntentMandate, PaymentMandate, PurchaseRequest, utcnow
@@ -509,9 +508,9 @@ class MandateGateway:
             self.ledger.append_event("paypal.error", {"error": str(exc), "status": exc.status, "details": exc.details, "ambiguous": exc.ambiguous}, order["mandate_id"], paypal_order_id)
             return _result("error", reasons=[f"PayPal error: {exc}"], rules=["paypal.error"])
         if not self.ledger.transition(pm_id, "capturing", status="captured", capture_id=res.capture_id):
-            current = self.ledger.get_order_by_payment_mandate(pm_id)
-            if current and current["status"] == "captured":  # a webhook recorded it first
-                return _result("captured", order_id=paypal_order_id, capture_id=current["capture_id"], amount=order["amount"])
+            latest = self.ledger.get_order_by_payment_mandate(pm_id)
+            if latest and latest["status"] == "captured":  # a webhook recorded it first
+                return _result("captured", order_id=paypal_order_id, capture_id=latest["capture_id"], amount=order["amount"])
             # The process stalled so long that the sweeper moved the order on. Money did
             # move, so record the truth anyway and leave a trace for review.
             self.ledger.update_order(pm_id, status="captured", capture_id=res.capture_id)
@@ -543,7 +542,7 @@ class MandateGateway:
             "PAYMENT.CAPTURE.REFUNDED": lambda res, eid: self._wh_money_returned(res, eid, "paypal.refunded"),
             "PAYMENT.CAPTURE.REVERSED": lambda res, eid: self._wh_money_returned(res, eid, "paypal.reversed"),
         }
-        handler = handlers.get(event_type)
+        handler = handlers.get(event_type) if isinstance(event_type, str) else None
         try:
             return handler(resource, event_id) if handler else {"action": "ignored", "reason": f"{event_type} is not used"}
         except Exception:
@@ -560,9 +559,9 @@ class MandateGateway:
         if isinstance(order_id, str) and order_id and (order := self.ledger.get_order(order_id)):
             return order
         for link in res.get("links") or []:
-            if isinstance(link, dict) and link.get("rel") == "up" and isinstance(link.get("href"), str):
-                if order := self.ledger.get_order_by_capture(link["href"].rstrip("/").rsplit("/", 1)[-1]):
-                    return order
+            if (isinstance(link, dict) and link.get("rel") == "up" and isinstance(link.get("href"), str)
+                    and (order := self.ledger.get_order_by_capture(link["href"].rstrip("/").rsplit("/", 1)[-1]))):
+                return order
         return None
 
     def _wh_order_approved(self, res: dict, event_id: str) -> dict:
@@ -737,6 +736,8 @@ class MandateGateway:
         if not order:
             raise KeyError(paypal_order_id)
         mandate = self.ledger.get_mandate(order["mandate_id"])
+        if not mandate:  # an order always has its mandate; a damaged database is a missing record, not a crash
+            raise KeyError(paypal_order_id)
         intent_payload, user_did = self.verify_mandate(mandate)
         cart_payload, merchant_did = verify_jws(order["cart_jws"], expected_signer=self.merchant.identity.did)
         req_payload, agent_did = verify_jws(order["request_jws"])

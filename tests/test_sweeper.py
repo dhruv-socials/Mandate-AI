@@ -10,8 +10,14 @@ import httpx
 import pytest
 
 from app.cleanup_job import CleanupJob
-from app.gateway import (APPROVAL_GRACE, MAX_FUTURE_SKEW, NONCE_RETENTION, OUTCOME_CHECK_DELAY, REQUEST_MAX_AGE,
-                         STUCK_AFTER)
+from app.gateway import (
+    APPROVAL_GRACE,
+    MAX_FUTURE_SKEW,
+    NONCE_RETENTION,
+    OUTCOME_CHECK_DELAY,
+    REQUEST_MAX_AGE,
+    STUCK_AFTER,
+)
 from app.ledger import Ledger
 from app.models import PurchaseRequest
 from tests.conftest import event_types, order_of, sandbox, use_saved_wallet

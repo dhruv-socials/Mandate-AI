@@ -7,7 +7,6 @@ import importlib
 import logging
 import os
 import threading
-import time
 
 import pytest
 from cryptography.hazmat.primitives import serialization

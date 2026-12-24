@@ -1,9 +1,11 @@
 """Changing a mandate's limits (a signed new version) and weekly / monthly budgets."""
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from hypothesis import given, settings as hsettings, strategies as st
+from hypothesis import given
+from hypothesis import settings as hsettings
+from hypothesis import strategies as st
 
 from app.gateway import MandateNotActive
 from app.models import Constraints, IntentMandate
@@ -138,17 +140,17 @@ def _intent(start: datetime, period: str) -> IntentMandate:
 
 
 def test_monthly_periods_fall_back_to_the_last_day_of_short_months():
-    start = datetime(2027, 1, 31, 9, 0, tzinfo=timezone.utc)
-    begin, end = budget_window(_intent(start, "month"), datetime(2027, 2, 15, tzinfo=timezone.utc))
-    assert begin == start and end == datetime(2027, 2, 28, 9, 0, tzinfo=timezone.utc)
-    begin, end = budget_window(_intent(start, "month"), datetime(2027, 3, 5, tzinfo=timezone.utc))
-    assert begin == datetime(2027, 2, 28, 9, 0, tzinfo=timezone.utc) and end == datetime(2027, 3, 31, 9, 0, tzinfo=timezone.utc)
+    start = datetime(2027, 1, 31, 9, 0, tzinfo=UTC)
+    begin, end = budget_window(_intent(start, "month"), datetime(2027, 2, 15, tzinfo=UTC))
+    assert begin == start and end == datetime(2027, 2, 28, 9, 0, tzinfo=UTC)
+    begin, end = budget_window(_intent(start, "month"), datetime(2027, 3, 5, tzinfo=UTC))
+    assert begin == datetime(2027, 2, 28, 9, 0, tzinfo=UTC) and end == datetime(2027, 3, 31, 9, 0, tzinfo=UTC)
 
 
 @hsettings(max_examples=60, deadline=None)
 @given(period=st.sampled_from(["week", "month"]), offset_hours=st.integers(min_value=0, max_value=24 * 400))
 def test_now_always_falls_inside_its_period(period, offset_hours):
-    start = datetime(2027, 1, 31, 9, 0, tzinfo=timezone.utc)
+    start = datetime(2027, 1, 31, 9, 0, tzinfo=UTC)
     now = start + timedelta(hours=offset_hours)
     begin, end = budget_window(_intent(start, period), now)
     assert begin <= now < end
@@ -163,7 +165,9 @@ def test_weekly_spend_never_exceeds_the_weekly_budget(days):
     m = gw.create_mandate("Weekly", limits(total="40", period="week"))["mandate_id"]
     intent, _ = gw.load_intent(m)
     now = intent.valid_from
-    import app.catalog as cmod, app.gateway as gmod, app.ledger as lmod
+    import app.catalog as cmod
+    import app.gateway as gmod
+    import app.ledger as lmod
     orig = gmod.utcnow, lmod.utcnow, cmod.utcnow
     placed = 0
     try:

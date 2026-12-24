@@ -39,10 +39,9 @@ def test_event_inside_a_transaction_commits_and_rolls_back_with_it(tmp_path):
     ledger = Ledger(tmp_path / "mandate.db")
     with ledger.transaction():
         ledger.append_event("kept", {})
-    with pytest.raises(RuntimeError):
-        with ledger.transaction():
-            ledger.append_event("dropped", {})
-            raise RuntimeError("reservation failed")
+    with pytest.raises(RuntimeError), ledger.transaction():
+        ledger.append_event("dropped", {})
+        raise RuntimeError("reservation failed")
     ledger.append_event("after", {})
 
     types = [e["type"] for e in Ledger(tmp_path / "mandate.db").events()]
