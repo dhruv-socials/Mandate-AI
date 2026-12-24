@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#F5F2FD">
   <script>
     /* light, dark or the device's setting, and the paper, applied before anything paints
-       (Profile changes both). The browser bar starts on lavender or midnight; app.js then
+       (Profile changes both). The browser bar starts on lavender or midnight; the app then
        matches it to the chosen paper. */
     (function () {
       var t = "system";
@@ -113,6 +113,6 @@
   <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden></div>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <script src="/static/card-finishes.js" defer></script>
-  <script src="/static/app.js" defer></script>
+  <script type="module" src="/static/js/main.js"></script>
 </body>
 </html>

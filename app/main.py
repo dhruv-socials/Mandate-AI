@@ -4,8 +4,9 @@ from __future__ import annotations
 import html as htmllib
 import json
 import logging
+import mimetypes
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
@@ -13,17 +14,17 @@ from typing import Literal
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from . import attacks
 from .agent import ShoppingAgent
 from .cleanup_job import CleanupJob
-from .demo_agent import SCRIPTS, ScriptedClient
 from .config import settings
 from .container import get_gateway
-from .gateway import MandateNotActive
 from .crypto import SignatureError, b64url_decode
+from .demo_agent import SCRIPTS, ScriptedClient
+from .gateway import MandateNotActive
 from .keystore import KeystoreError
 from .models import Constraints
 from .paypal import MockPayPal, PayPalError
@@ -51,6 +52,9 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Mandate for PayPal", version="0.1.0", lifespan=lifespan,
               description="A signed spending mandate that keeps AI shopping agents inside the limits a user set, enforced before any PayPal call.")
+# The web app is native ES modules, which browsers refuse to run unless served as JavaScript;
+# some Windows machines map .js to text/plain in the registry, which mimetypes would pick up.
+mimetypes.add_type("text/javascript", ".js")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -104,7 +108,7 @@ def _own_order(user_id: str, order_id: str) -> dict:
     gw = get_gateway()
     order = gw.ledger.get_order(order_id)
     mandate = gw.ledger.get_mandate(order["mandate_id"]) if order else None
-    if not mandate or mandate["user_id"] != user_id:
+    if not order or not mandate or mandate["user_id"] != user_id:
         raise HTTPException(404, "Order not found")
     return order
 
@@ -157,6 +161,7 @@ def config() -> dict:
         "demo_mode": settings.demo_mode,
         "identities": {"user": gw.user.did, "agent": gw.agent.did, "merchant": gw.merchant.identity.did},
         "categories": sorted({p["category"] for p in gw.catalog.products.values()}),
+        "approval_timeout_minutes": gw.approval_timeout.total_seconds() / 60,
     }
 
 
@@ -180,7 +185,7 @@ def state(user_id: str = Depends(current_user)) -> dict:
             "version": len(gw.lineage(intent.id)),
             "budget": gw.budget(intent.id),
         })
-    visible = {m["id"] for m in mandates}
+    visible: set[str] = {str(m["id"]) for m in mandates}
     orders = [_order_view(o) for o in gw.ledger.list_orders(user_id=user_id) if o["mandate_id"] in visible and o["paypal_order_id"]]
     events = [e for e in gw.ledger.events(user_id=user_id, limit=80) if e["mandate_id"] in visible]
     return {"mandates": mandates, "orders": orders, "denials": _denials(gw, user_id, visible),
@@ -246,9 +251,9 @@ def amend_mandate(mandate_id: str, body: MandateIn, user_id: str = Depends(curre
     try:
         return get_gateway().amend_mandate(mandate_id, body.description, cons, valid_days=body.valid_days)
     except MandateNotActive:
-        raise HTTPException(409, "This mandate is no longer active, so its limits can't be changed.")
+        raise HTTPException(409, "This mandate is no longer active, so its limits can't be changed.") from None
     except KeyError:
-        raise HTTPException(404, "Mandate not found")
+        raise HTTPException(404, "Mandate not found") from None
 
 
 @app.post("/api/mandates/{mandate_id}/revoke")
@@ -257,7 +262,7 @@ def revoke(mandate_id: str, user_id: str = Depends(current_user)) -> dict:
     try:
         return get_gateway().revoke_mandate(mandate_id)
     except KeyError:
-        raise HTTPException(404, "Mandate not found")
+        raise HTTPException(404, "Mandate not found") from None
 
 
 @app.get("/api/products")
@@ -312,7 +317,7 @@ def run_one_attack(attack_id: str, user_id: str = Depends(current_user)) -> dict
     try:
         return attacks.run_attack(attacks.isolated_gateway(), attack_id).to_dict()
     except KeyError:
-        raise HTTPException(404, "Unknown attack")
+        raise HTTPException(404, "Unknown attack") from None
 
 
 @app.get("/api/evidence/{order_id}")
@@ -321,9 +326,9 @@ def evidence(order_id: str, user_id: str = Depends(current_user)) -> JSONRespons
     try:
         data = get_gateway().evidence(order_id)
     except KeyError:
-        raise HTTPException(404, "Order not found")
+        raise HTTPException(404, "Order not found") from None
     except SignatureError as exc:
-        raise HTTPException(409, f"The mandate behind this payment no longer verifies: {exc}")
+        raise HTTPException(409, f"The mandate behind this payment no longer verifies: {exc}") from exc
     return JSONResponse(data, headers={"Content-Disposition": f'inline; filename="evidence-{order_id}.json"'})
 
 
@@ -338,7 +343,7 @@ def cancel_order(order_id: str, user_id: str = Depends(current_user)) -> dict:
     try:
         return get_gateway().cancel(order_id)
     except KeyError:
-        raise HTTPException(404, "Order not found")
+        raise HTTPException(404, "Order not found") from None
 
 
 # ----------------------------------------------------------------------------- PayPal redirects
@@ -354,10 +359,8 @@ def paypal_return(token: str) -> RedirectResponse:
 
 @app.get("/paypal/cancel", include_in_schema=False)
 def paypal_cancel(token: str) -> RedirectResponse:
-    try:
+    with suppress(KeyError):  # an order we never made: nothing to cancel
         get_gateway().cancel(token)
-    except KeyError:
-        pass
     return RedirectResponse(f"/?paypal=cancelled&order={token}", status_code=303)
 
 
@@ -401,7 +404,7 @@ def mock_checkout(order_id: str) -> HTMLResponse:
         "{{CURRENCY}}": order["currency"] if order else settings.currency,
     }
     for key, value in fields.items():
-        html = html.replace(key, htmllib.escape(value))
+        html = html.replace(key, htmllib.escape(str(value)))
     return HTMLResponse(html)
 
 

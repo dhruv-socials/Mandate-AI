@@ -1016,6 +1016,7 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
 .act-q input, .act-range select { height: 38px; border: 1.5px solid var(--line-strong); border-radius: var(--pill); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--fs-md); }
 .act-q input { width: 240px; padding: 0 var(--s-4) 0 38px; }
 .act-range select { padding: 0 var(--s-8) 0 var(--s-4); cursor: pointer; }
+.act-mandate select { max-width: 280px; text-overflow: ellipsis; }
 .act-q input:focus, .act-range select:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand) 22%, transparent); }
 @media (max-width: 860px) {
   .act-search { width: 100%; }
@@ -1305,6 +1306,11 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
 .home-notice p { font-size: var(--fs-sm); color: var(--muted); }
 .home-notice .btn { flex: none; }
 
+/* under a block's reasons: what you can do about it, if anything */
+.next-step { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-3); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.next-step p { font-size: var(--fs-sm); color: var(--muted); }
+.next-step .btn { flex: none; }
+
 /* a form problem sits under the field it is about */
 .form-error { margin-top: var(--s-2); font-size: var(--fs-sm); font-weight: 500; color: var(--stop); }
 .field input[aria-invalid="true"], .field select[aria-invalid="true"] { border-color: var(--stop); }
@@ -1379,6 +1385,10 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
   .onboard { padding: var(--s-6); }
   .onboard h2 { font-size: var(--fs-2xl); }
   .row { grid-template-columns: 44px minmax(0, 1fr) auto; padding: var(--s-3) 0; }
+  /* narrow rows wrap instead of cutting off the quantity and the time */
+  .row-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .row-sub { white-space: normal; }
+  .act-mandate { flex: 1 1 100%; } .act-mandate select { width: 100%; max-width: none; }
   .appr { grid-template-columns: 48px minmax(0, 1fr) auto; gap: var(--s-2) var(--s-3); }
   .appr .art { width: 48px; height: 48px; grid-row: auto; }
   .appr-actions { grid-column: 1 / -1; } .appr-actions .btn { flex: 1; }
