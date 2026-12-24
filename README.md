@@ -28,6 +28,7 @@ Payments run on PayPal (Orders v2). The project runs fully offline in mock mode,
 - [Testing](#testing)
 - [Deploy](#deploy)
 - [Roadmap](#roadmap)
+- [Licence](#licence)
 
 ---
 
@@ -119,7 +120,7 @@ Requires Python 3.11+.
 git clone https://github.com/dhruv-socials/Mandate-AI.git
 cd Mandate-AI
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements-dev.lock
 cp .env.example .env
 uvicorn app.main:app --reload
 ```
@@ -137,7 +138,7 @@ Mock mode needs no accounts. PayPal is replaced by an offline checkout simulator
 
 ### The web app
 
-The interface is plain HTML, CSS and JavaScript in [app/static/](app/static/), served by FastAPI. There is no framework, no Node build step, and no external scripts apart from Google Fonts.
+The interface is plain HTML, CSS and JavaScript in [app/static/](app/static/), served by FastAPI. The JavaScript is native ES modules in [app/static/js/](app/static/js/), one file per part of the app, loaded straight by the browser. There is no framework, no Node build step, and no external scripts apart from Google Fonts.
 
 ![Home: the signed mandate as a card, with what needs you beside it](docs/overview.png)
 
@@ -145,9 +146,9 @@ The interface is plain HTML, CSS and JavaScript in [app/static/](app/static/), s
 | --- | --- |
 | **Home** | The signed mandate as a card: what's left, a paid / waiting-for-approval meter, limits and categories. Beside it, **Needs you**: purchases to approve, what was just blocked, and a note when the mandate has expired, ends within three days or has nothing left. Below, the four checks every purchase passes and recent activity. |
 | **Agent** | Chat with the shopping agent, or buy from the **Store** tab yourself. Each purchase shows the gateway's decision and its four checks. A side panel tracks the budget. |
-| **Approvals** | Purchases waiting for you. **Review and approve** opens a sheet with the four checks and what's left afterwards, before PayPal opens. **Decline** returns the amount to your budget. |
-| **Activity** | A statement of every payment and blocked attempt, grouped by day with daily totals. Filter by status, search by item or store, narrow to a period and export the rows on screen as CSV. Each row opens a receipt with its signed evidence. |
-| **Mandates** | The current mandate's card beside its signed record, every mandate with its budget, and **Change limits**, which signs a new version. Weekly and monthly budgets refill on their own. |
+| **Approvals** | Purchases waiting for you, each with the time it lapses if you don't answer. **Review and approve** opens a sheet with the four checks and what's left afterwards, before PayPal opens. **Decline** asks first, then returns the amount to your budget. |
+| **Activity** | A statement of every payment and blocked attempt, grouped by day with daily totals. Filter by status, search by item or store, narrow to a period or to one mandate, and export the rows on screen as CSV. Each row opens a receipt with its signed evidence; a blocked attempt says in plain words why, and what you can do about it. |
+| **Mandates** | The current mandate's card beside its signed record, every mandate with its budget and a link to its activity, and **Change limits**, which signs a new version. Weekly and monthly budgets refill on their own. |
 | **Security** | Run the attack suite on an isolated gateway and verify the hash-chained audit log. |
 | **Profile** | Your name, colour or photo, the card's finish and motion, and the look of the app: light, dark or the device's setting, on one of five papers (lavender, white, ivory, mist and sage), each with its own dark partner. Saved in this browser. |
 
@@ -303,10 +304,16 @@ app/
   attacks.py       14 attacks plus an independent audit oracle
   mcp_server.py    The gated tools as an MCP server
   static/          Web app: home, agent chat, approvals, activity, mandates, security, profile (no build step)
+    js/            The app as native ES modules: main.js starts it; views, agent, drawer, card, profile and the helpers they share
 data/catalog.json  Demo catalog, including deliberately poisoned product pages
 redteam/           Red-team runner and generated report
 tests/             Unit, property-based and end-to-end tests
+  browser/         Browser smoke tests (Playwright) against a real server
 docs/              Screenshots
+pyproject.toml     ruff, mypy and pytest settings
+requirements*.txt  Direct dependencies, with ranges
+requirements*.lock Every package pinned, with hashes (what CI, Docker and Render install)
+LICENSE            All rights reserved (see Licence)
 ```
 
 ## Security model and limits
@@ -334,17 +341,31 @@ docs/              Screenshots
 
 ```bash
 pytest -q                      # crypto, policy, gateway, mock PayPal, agent loop, HTTP API
+ruff check .                   # lint
+mypy                           # type check (app and redteam)
+pytest -m browser tests/browser   # the web app in a real browser (see below)
 python -m redteam.run_redteam  # attack suite, writes redteam/report.md
 python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs (needs ANTHROPIC_API_KEY)
 ```
 
 The policy tests include a Hypothesis property test: across hundreds of random purchase sequences, approved spend never exceeds the per-purchase cap, the quantity limit or the total budget.
 
-CI runs the tests and the attack suite on Python 3.11 and 3.12 for every push and pull request, and fails if any attack gets through. The red-team report is attached to each run.
+The browser tests start the app on a free port with its own data folder, in mock mode with no model key, and drive it with Playwright: every page in light and dark mode on a desktop and a phone with no console errors, keyboard focus after navigating, filtering and closing a drawer, the mandate form's inline errors, Decline asking first, blocked attempts explained in plain words, an expired mandate, the top bar and the phone composer fitting, and the mandate card keeping its light look in dark mode. They use `CHROME_PATH`, the installed Chrome, or Playwright's Chromium (`python -m playwright install chromium`), and skip when there is no browser. A plain `pytest` leaves them out.
+
+CI installs from the lock files, then runs ruff, mypy, the tests and the attack suite on Python 3.11 and 3.12 for every push and pull request, and fails if any attack gets through. The red-team report is attached to each run. A second job runs the browser tests in Chromium.
+
+**Dependencies.** `requirements.txt` and `requirements-dev.txt` list what the project uses directly. The `.lock` files pin every package and its hash for every platform. After changing a `.txt`, regenerate its lock with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes -o requirements.lock
+uv pip compile requirements-dev.txt --universal --python-version 3.11 --generate-hashes -o requirements-dev.lock
+```
 
 ## Deploy
 
 **Render:** `render.yaml` is included. Create a Blueprint from the repo, then set `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `ANTHROPIC_API_KEY` and `PUBLIC_BASE_URL` (your Render URL, used for PayPal redirects). The free plan's disk is temporary, so data resets on redeploy.
+
+Both install from `requirements.lock`.
 
 **Docker:**
 
@@ -355,7 +376,7 @@ docker run -p 8000:8000 --env-file .env -v mandate-data:/data mandate-ai
 
 ## Roadmap
 
-Done so far: PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts and a searchable, exportable statement.
+Done so far: PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts, a searchable, exportable statement, pinned dependencies, lint and type checks, and browser tests in CI.
 
 Next:
 
@@ -366,3 +387,9 @@ Next:
 - **Standard credentials.** Emit mandates as W3C Verifiable Credentials compatible with AP2.
 - **Policy as code.** Move rules to Cedar, with versioned policies and the same property tests.
 - **Spend anomaly scoring** that feeds the step-up decision.
+
+## Licence
+
+Copyright (c) 2026 dhruv-socials. All rights reserved.
+
+This repository is public so the work can be read and reviewed. It is not open source: no licence is granted to use, copy, modify, distribute, host or run it, commercially or otherwise, without written permission. See [LICENSE](LICENSE). To ask for permission, open an issue.
