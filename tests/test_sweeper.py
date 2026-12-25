@@ -20,7 +20,7 @@ from app.gateway import (
 )
 from app.ledger import Ledger
 from app.models import PurchaseRequest
-from tests.conftest import event_types, order_of, sandbox, use_saved_wallet
+from tests.conftest import PayPalDouble, event_types, order_of, sandbox, use_saved_wallet
 
 
 def signed_request(gw, mandate, issued_at) -> str:
@@ -29,7 +29,7 @@ def signed_request(gw, mandate, issued_at) -> str:
     return gw.agent.sign(req.model_dump(mode="json"))
 
 
-class CrashingPayPal:
+class CrashingPayPal(PayPalDouble):
     """The process dies while talking to PayPal: the order stays `reserved`."""
     mode = "mock"
 
@@ -218,7 +218,7 @@ def test_sweeper_asks_paypal_about_unclear_payments(gw, mandate, clock, case):
     assert gw.budget(mandate)["committed"] == committed
     assert result["outcomes_resolved"] == (end != start)
     if end == "captured":
-        assert order["capture_id"] == "PP-CAP-1" and "paypal.outcome_resolved" in event_types(gw, mandate)
+        assert order["capture_id"] == "PP-CAP-1" and "payment.outcome_resolved" in event_types(gw, mandate)
 
 
 def test_unclear_payment_waits_from_when_it_became_unclear(gw, mandate, clock):
@@ -265,7 +265,7 @@ def test_purchase_that_outlives_its_reservation_is_not_revived(gw, mandate, cloc
     then PayPal's answer finally arrives. The freed budget must not be counted twice."""
     mock = gw.paypal
 
-    class SlowPayPal:
+    class SlowPayPal(PayPalDouble):
         mode = "mock"
 
         def create_order(self, *a, **kw):
@@ -295,7 +295,7 @@ def test_budget_stays_held_while_capture_is_in_flight(gw, mandate, clock):
     mock = gw.paypal
     during = {}
 
-    class SlowCapture:
+    class SlowCapture(PayPalDouble):
         mode = "mock"
 
         def capture(self, order_id, request_id):
@@ -317,7 +317,7 @@ def test_budget_stays_held_while_capture_is_in_flight(gw, mandate, clock):
 def test_old_database_gets_the_new_column(tmp_path):
     db = tmp_path / "old.db"
     old = sqlite3.connect(db)
-    old.execute("CREATE TABLE orders (payment_mandate_id TEXT PRIMARY KEY, mandate_id TEXT NOT NULL, paypal_order_id TEXT UNIQUE, "
+    old.execute("CREATE TABLE orders (payment_mandate_id TEXT PRIMARY KEY, mandate_id TEXT NOT NULL, provider_order_id TEXT UNIQUE, "
                 "amount TEXT NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL, step_up INTEGER NOT NULL DEFAULT 0, "
                 "approve_url TEXT, capture_id TEXT, cart_jws TEXT NOT NULL, request_jws TEXT NOT NULL, decision TEXT NOT NULL, "
                 "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")

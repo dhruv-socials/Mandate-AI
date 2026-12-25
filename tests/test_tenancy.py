@@ -16,7 +16,7 @@ from app.crypto import Identity, SignatureError
 from app.gateway import DEMO_USER_ID, MandateGateway, agent_id_for
 from app.ledger import SCHEMA, Ledger
 from app.models import IntentMandate, utcnow
-from app.paypal import MockPayPal
+from app.rails.paypal import MockPayPal
 from tests.conftest import CATALOG
 
 

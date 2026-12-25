@@ -33,8 +33,8 @@ GENESIS = "0" * 64
 #   reserved -> captured                                      saved-wallet payment
 #   failed, cancelled, expired                                final, budget released
 #   capturing        our capture call is running, or got no reliable answer
-#   outcome_unknown  a saved-wallet payment PayPal may have taken without telling us
-# The last two are held until confirmed with PayPal (MandateGateway.cleanup).
+#   outcome_unknown  a saved-wallet payment the provider may have taken without telling us
+# The last two are held until confirmed with the payment provider (MandateGateway.cleanup).
 # Orders whose amount counts against the mandate budget:
 COMMITTED_STATES = ("reserved", "awaiting_approval", "capturing", "captured", "outcome_unknown")
 
@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS nonces (
 );
 CREATE INDEX IF NOT EXISTS idx_nonces_seen_at ON nonces(seen_at);
 CREATE TABLE IF NOT EXISTS webhook_events (
-    id TEXT PRIMARY KEY,          -- PayPal's event id (WH-...); PayPal retries deliveries
+    id TEXT PRIMARY KEY,          -- the provider's event id (PayPal: WH-...); providers retry deliveries
     received_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -157,6 +157,16 @@ def _add_tenancy(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_mandates_agent ON mandates(agent_did)")
 
 
+def _add_rails(conn: sqlite3.Connection) -> None:
+    """v5: orders name the payment rail that carries them (app/rails); the provider's order id
+    loses its PayPal-only name. Every older order was paid with PayPal."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(orders)")}
+    if "paypal_order_id" in cols:
+        conn.execute("ALTER TABLE orders RENAME COLUMN paypal_order_id TO provider_order_id")
+    if "rail" not in cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN rail TEXT NOT NULL DEFAULT 'paypal'")
+
+
 def _add_server_keys(conn: sqlite3.Connection) -> None:
     """v4: the server's own signing keys, sealed with AES-256-GCM (see app/keystore.py)."""
     conn.execute("""CREATE TABLE IF NOT EXISTS server_keys (
@@ -173,7 +183,7 @@ def _add_server_keys(conn: sqlite3.Connection) -> None:
 # Append new steps at the end; never edit or reorder one that has shipped. SCHEMA above is
 # frozen (the first release's tables plus orders.vault_payment, which v1 adds to older files):
 # new tables and columns go only in a step here, never in SCHEMA.
-MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_add_vault_payment, _add_indexes, _add_tenancy, _add_server_keys]
+MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_add_vault_payment, _add_indexes, _add_tenancy, _add_server_keys, _add_rails]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
@@ -450,9 +460,9 @@ class Ledger:
         row = conn.execute("SELECT * FROM orders WHERE payment_mandate_id = ?", (pm_id,)).fetchone()
         return dict(row) if row else None
 
-    def get_order(self, paypal_order_id: str) -> dict | None:
+    def get_order(self, provider_order_id: str) -> dict | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM orders WHERE paypal_order_id = ?", (paypal_order_id,)).fetchone()
+            row = self._conn.execute("SELECT * FROM orders WHERE provider_order_id = ?", (provider_order_id,)).fetchone()
         return dict(row) if row else None
 
     def insert_order(self, conn: sqlite3.Connection, **fields: Any) -> None:

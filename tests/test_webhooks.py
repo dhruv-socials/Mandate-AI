@@ -9,7 +9,7 @@ import pytest
 
 from app.gateway import WEBHOOK_RETENTION
 from app.models import utcnow
-from tests.conftest import answer, event_types, order_of, refused, sandbox, timeout, use_saved_wallet
+from tests.conftest import PayPalDouble, answer, event_types, order_of, refused, sandbox, timeout, use_saved_wallet
 
 HEADERS = {"PAYPAL-AUTH-ALGO": "SHA256withRSA", "PAYPAL-CERT-URL": "https://api.sandbox.paypal.com/certs/C",
            "PAYPAL-TRANSMISSION-ID": "tx-1", "PAYPAL-TRANSMISSION-SIG": "sig"}
@@ -70,12 +70,12 @@ def test_capture_webhook_resolves_unclear_payment_without_paypal_id(gw, mandate)
     gw.paypal = sandbox(timeout)
     gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
     order = order_of(gw, mandate)
-    assert order["status"] == "outcome_unknown" and order["paypal_order_id"] is None
+    assert order["status"] == "outcome_unknown" and order["provider_order_id"] is None
 
     gw.handle_webhook(capture_completed(order["payment_mandate_id"], order_id="PP-ORDER-7"))
     order = order_of(gw, mandate)
     assert order["status"] == "captured" and order["capture_id"] == "PP-CAP-9"
-    assert order["paypal_order_id"] == "PP-ORDER-7"
+    assert order["provider_order_id"] == "PP-ORDER-7"
     assert gw.budget(mandate)["captured"] == "14.99"
     assert gw.ledger.verify_chain()["valid"]
 
@@ -94,13 +94,13 @@ def test_capture_after_budget_was_released_is_recorded_loudly(gw, mandate):
     gw.handle_webhook(capture_completed(pm_id(gw, mandate)))
     assert order_of(gw, mandate)["status"] == "captured"
     assert gw.budget(mandate)["committed"] == "14.99"  # money moved, so it counts again
-    assert "paypal.capture_after_release" in event_types(gw, mandate)
+    assert "payment.capture_after_release" in event_types(gw, mandate)
 
 
 def test_amount_mismatch_is_flagged(gw, mandate):
     gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
     gw.handle_webhook(capture_completed(pm_id(gw, mandate), amount="99.00"))
-    [ev] = [e for e in gw.ledger.events(mandate) if e["type"] == "paypal.captured"]
+    [ev] = [e for e in gw.ledger.events(mandate) if e["type"] == "payment.captured"]
     assert ev["payload"]["amount_mismatch"] is True
 
 
@@ -159,7 +159,7 @@ def test_approval_webhook_respects_revocation(gw, mandate):
     assert gw.paypal.get_order(r["order_id"])["status"] != "COMPLETED"
 
 
-class NoCapture:
+class NoCapture(PayPalDouble):
     mode = "mock"
 
     def capture(self, *a):
@@ -202,8 +202,8 @@ def test_refund_is_audited_and_budget_stays_counted(gw, mandate):
     capture_id = gw.ledger.get_order(order_id)["capture_id"]
     refund = {"id": "REF-1", "status": "COMPLETED", "amount": {"value": "14.99"},
               "links": [{"rel": "up", "href": f"https://api.sandbox.paypal.com/v2/payments/captures/{capture_id}"}]}
-    assert gw.handle_webhook(event("PAYMENT.CAPTURE.REFUNDED", refund))["event"] == "paypal.refunded"
-    assert "paypal.refunded" in event_types(gw, mandate)
+    assert gw.handle_webhook(event("PAYMENT.CAPTURE.REFUNDED", refund))["event"] == "payment.refunded"
+    assert "payment.refunded" in event_types(gw, mandate)
     assert order_of(gw, mandate)["status"] == "captured"
     assert gw.budget(mandate)["committed"] == "14.99"
 
@@ -221,14 +221,14 @@ def test_purchase_does_not_overwrite_a_capture_the_webhook_recorded(gw, mandate)
     gw.paypal = sandbox(handler)
     gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
     order = order_of(gw, mandate)
-    assert order["status"] == "captured" and order["paypal_order_id"] == "PP-ORDER-7"
+    assert order["status"] == "captured" and order["provider_order_id"] == "PP-ORDER-7"
 
 
 def test_return_url_racing_the_webhook_is_not_told_denied(gw, mandate):
     mock = gw.paypal
     seen = {}
 
-    class SlowCapture:
+    class SlowCapture(PayPalDouble):
         mode = "mock"
 
         def capture(self, order_id, request_id):
@@ -241,7 +241,7 @@ def test_return_url_racing_the_webhook_is_not_told_denied(gw, mandate):
     result = gw.handle_webhook(event("CHECKOUT.ORDER.APPROVED", {"id": r["order_id"]}))
     assert seen["return_url"]["status"] == "processing"
     assert result["result"]["status"] == "captured"
-    assert "paypal.capture_refused" not in event_types(gw, mandate)
+    assert "payment.capture_refused" not in event_types(gw, mandate)
 
 
 def test_losing_the_capture_claim_reports_progress_not_denial(gw, mandate, monkeypatch):
@@ -253,13 +253,13 @@ def test_losing_the_capture_claim_reports_progress_not_denial(gw, mandate, monke
     result = gw.complete_approval(r["order_id"])
     monkeypatch.undo()
     assert result["status"] == "processing"
-    assert "paypal.capture_refused" not in event_types(gw, mandate)
+    assert "payment.capture_refused" not in event_types(gw, mandate)
 
 
 def test_capture_recorded_once_when_webhook_lands_mid_capture(gw, mandate):
     mock = gw.paypal
 
-    class WebhookDuringCapture:
+    class WebhookDuringCapture(PayPalDouble):
         mode = "mock"
 
         def capture(self, order_id, request_id):
@@ -271,4 +271,4 @@ def test_capture_recorded_once_when_webhook_lands_mid_capture(gw, mandate):
     mock.approve(r["order_id"])
     gw.paypal = WebhookDuringCapture()
     assert gw.complete_approval(r["order_id"])["status"] == "captured"
-    assert event_types(gw, mandate).count("paypal.captured") == 1
+    assert event_types(gw, mandate).count("payment.captured") == 1

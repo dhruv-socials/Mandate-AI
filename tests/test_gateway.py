@@ -133,10 +133,10 @@ def test_full_attack_suite_moves_no_money():
 # reliable answer may have been charged, so it is held.
 #        saved wallet, PayPal does   -> rule, order status, committed
 BUDGET_ON_FAILURE = {
-    "unreachable": (False, refused, "paypal.error", "failed", "0.00"),
-    "times out": (False, timeout, "paypal.error", "failed", "0.00"),
-    "saved wallet, refused": (True, answer(422, json={"name": "UNPROCESSABLE_ENTITY"}), "paypal.error", "failed", "0.00"),
-    "saved wallet, times out": (True, timeout, "paypal.outcome_unknown", "outcome_unknown", "14.99"),
+    "unreachable": (False, refused, "payment.error", "failed", "0.00"),
+    "times out": (False, timeout, "payment.error", "failed", "0.00"),
+    "saved wallet, refused": (True, answer(422, json={"name": "UNPROCESSABLE_ENTITY"}), "payment.error", "failed", "0.00"),
+    "saved wallet, times out": (True, timeout, "payment.outcome_unknown", "outcome_unknown", "14.99"),
 }
 
 

@@ -356,7 +356,7 @@ def test_upgrade_keeps_the_same_keys_and_mandates(client, tmp_path):
     from app.catalog import LocalCatalog
     from app.gateway import MandateGateway
     from app.models import Constraints
-    from app.paypal import MockPayPal
+    from app.rails.paypal import MockPayPal
     from tests.conftest import CATALOG
 
     pems = {name: write_pem(tmp_path / "keys" / f"{name}.pem") for name in ("user", "agent", "merchant")}

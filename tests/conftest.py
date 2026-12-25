@@ -13,9 +13,17 @@ from app.crypto import Identity
 from app.gateway import MandateGateway
 from app.ledger import Ledger
 from app.models import CartItem, CartMandate, Constraints, utcnow
-from app.paypal import MockPayPal, SandboxPayPal
+from app.rails.paypal import MockPayPal, SandboxPayPal
 
 CATALOG = Path(__file__).resolve().parent.parent / "data" / "catalog.json"
+
+
+class PayPalDouble:
+    """Base for test stand-ins that replace the PayPal rail (gw.paypal = ...): its identity."""
+    name = "paypal"
+    label = "PayPal"
+    mode = "mock"
+    currencies = ("USD",)
 
 
 def make_gateway(vault_enabled: bool = False) -> MandateGateway:

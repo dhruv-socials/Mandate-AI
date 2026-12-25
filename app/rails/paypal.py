@@ -1,4 +1,4 @@
-"""PayPal Orders v2 client (sandbox) plus an offline mock with the same interface.
+"""The PayPal rail: Orders v2 client (sandbox) plus an offline mock with the same interface.
 
 Real mode uses:
   POST /v1/oauth2/token                       client-credentials access token
@@ -16,36 +16,23 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 import threading
 import time
-import uuid
-from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import httpx
 
-from .config import settings
-from .models import CartMandate, utcnow
+from ..config import settings
+from ..models import CartMandate, utcnow
+from .base import OrderResult, PaymentError
+from .mock import MockRail
 
 
-class PayPalError(Exception):
-    """A PayPal call failed.
-
-    ambiguous=True means PayPal may have acted anyway (the request was sent but no
-    reliable answer came back), so the caller must not assume nothing happened.
-    ambiguous=False means PayPal certainly did not act (never reached, or refused).
-    """
-
-    def __init__(self, message: str, status: int | None = None, details: Any = None, *, ambiguous: bool = False):
-        super().__init__(message)
-        self.status = status
-        self.details = details
-        self.ambiguous = ambiguous
+class PayPalError(PaymentError):
+    """A PayPal call failed (see PaymentError for what `ambiguous` means)."""
 
 
 # Errors raised before the request left this machine: PayPal cannot have acted.
@@ -53,32 +40,6 @@ _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.
              httpx.UnsupportedProtocol, httpx.InvalidURL)
 # What r.json() can raise on a malformed body (RecursionError: absurdly nested JSON).
 _BAD_JSON = (ValueError, RecursionError)
-
-
-@dataclass
-class OrderResult:
-    order_id: str
-    status: str  # PAYER_ACTION_REQUIRED | CREATED | APPROVED | COMPLETED | ...
-    approve_url: str | None = None
-    capture_id: str | None = None
-    vault_id: str | None = None
-    raw: dict | None = None
-
-
-class PayPalClient(Protocol):
-    mode: str
-
-    def create_order(self, cart: CartMandate, request_id: str, custom_id: str, *, vault_id: str | None = None, save_wallet: bool = False) -> OrderResult: ...
-
-    def capture(self, order_id: str, request_id: str) -> OrderResult: ...
-
-    def lookup(self, order_id: str) -> OrderResult | None:
-        """Read an order's current state without changing it. None: PayPal has no such order."""
-        ...
-
-    def verify_webhook(self, headers: Mapping[str, str], body: bytes) -> bool:
-        """True only if PayPal confirms it sent this webhook. Raises PayPalError if it can't tell now."""
-        ...
 
 
 log = logging.getLogger(__name__)
@@ -97,7 +58,9 @@ def _money(v: Decimal, currency: str) -> dict:
     return {"currency_code": currency, "value": f"{v:.2f}"}
 
 
-def build_order_body(cart: CartMandate, custom_id: str, *, vault_id: str | None, save_wallet: bool) -> dict:
+def build_order_body(cart: CartMandate, custom_id: str, *, vault_id: str | None, save_wallet: bool,
+                     site_url: str | None = None) -> dict:
+    site = site_url or settings.public_base_url
     items = [
         {
             "name": item.name[:127],
@@ -116,8 +79,8 @@ def build_order_body(cart: CartMandate, custom_id: str, *, vault_id: str | None,
                 "brand_name": settings.brand_name[:127],
                 "user_action": "PAY_NOW",
                 "shipping_preference": "NO_SHIPPING",
-                "return_url": f"{settings.public_base_url}/paypal/return",
-                "cancel_url": f"{settings.public_base_url}/paypal/cancel",
+                "return_url": f"{site}/paypal/return",
+                "cancel_url": f"{site}/paypal/cancel",
             }
         }
         if save_wallet:
@@ -151,11 +114,19 @@ def _parse_order(data: dict) -> OrderResult:
     return OrderResult(order_id=data["id"], status=data.get("status", "UNKNOWN"), approve_url=approve, capture_id=capture_id, vault_id=vault_id, raw=data)
 
 
+# PayPal charges in many currencies; these are the ones this app offers it for. India's
+# domestic payments go over UPI instead (PayPal India accepts only international payments).
+PAYPAL_CURRENCIES: tuple[str, ...] = ("USD", "EUR", "GBP", "AUD", "CAD")
+
+
 class SandboxPayPal:
+    name = "paypal"
+    label = "PayPal"
     mode = "sandbox"
+    currencies: tuple[str, ...] = PAYPAL_CURRENCIES
 
     def __init__(self, client_id: str, client_secret: str, base_url: str, *, webhook_id: str = "",
-                 transport: httpx.BaseTransport | None = None):
+                 transport: httpx.BaseTransport | None = None, site_url: str | None = None):
         if not client_id or not client_secret:
             raise PayPalError("PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are required in sandbox mode")
         self._auth = (client_id, client_secret)
@@ -165,6 +136,7 @@ class SandboxPayPal:
         self._lock = threading.Lock()
         self.retry_delay = 0.5  # seconds before the single retry of an ambiguous call
         self.webhook_id = webhook_id  # from the PayPal developer dashboard; empty = webhooks off
+        self.site_url = site_url  # the store's address PayPal sends the buyer back to; None = PUBLIC_BASE_URL
 
     def _access_token(self) -> str:
         """Fetch or reuse an OAuth token. Failures here never reach the orders API, so are never ambiguous."""
@@ -231,7 +203,7 @@ class SandboxPayPal:
         raise last
 
     def create_order(self, cart, request_id, custom_id, *, vault_id=None, save_wallet=False) -> OrderResult:
-        body = build_order_body(cart, custom_id, vault_id=vault_id, save_wallet=save_wallet)
+        body = build_order_body(cart, custom_id, vault_id=vault_id, save_wallet=save_wallet, site_url=self.site_url)
         return _parse_or_raise(self._request("POST", "/v2/checkout/orders", request_id, body))
 
     def capture(self, order_id, request_id) -> OrderResult:
@@ -310,141 +282,22 @@ def _parse_or_raise(data: Any) -> OrderResult:
         raise PayPalError("PayPal returned an order we could not read", None, str(data)[:500], ambiguous=True) from exc
 
 
-class MockPayPal:
-    """Offline stand-in with the same behaviour shape. Idempotent on request_id.
+class MockPayPal(MockRail):
+    """PayPal's checkout, simulated offline (see MockRail). Idempotent on request_id."""
 
-    With db_path, orders live in a small SQLite file (the mock's own "PayPal side",
-    separate from the gateway's ledger) and every call reads it fresh. Orders waiting
-    for approval therefore survive a server restart, and are visible to every process
-    sharing DATA_DIR (e.g. the web server and the MCP server). Without db_path, orders
-    live in memory only, which is what tests and the isolated attack gateway use.
-
-    Storage failures are raised as PayPalError, so the gateway's existing error path
-    marks the order failed and releases its budget instead of leaving it reserved.
-    """
-
-    mode = "mock"
-
-    def __init__(self, db_path: str | Path | None = None) -> None:
-        self._orders: dict[str, dict] = {}
-        self._by_request: dict[str, str] = {}
-        self._lock = threading.Lock()
-        self._db: sqlite3.Connection | None = None
-        if db_path is not None:
-            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-            self._db = sqlite3.connect(str(db_path), check_same_thread=False, isolation_level=None, timeout=10)
-            self._db.execute(
-                "CREATE TABLE IF NOT EXISTS mock_orders (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, data TEXT NOT NULL)"
-            )
-
-    # ---- storage (caller holds self._lock) ---------------------------------
-    def _sql(self, sql: str, args: tuple):
-        try:
-            return self._db.execute(sql, args)  # type: ignore[union-attr]
-        except sqlite3.IntegrityError:
-            raise
-        except sqlite3.Error as exc:
-            raise PayPalError(f"Mock PayPal storage error: {exc}", 503) from exc
-
-    def _get(self, order_id: str) -> dict | None:
-        if self._db is None:
-            o = self._orders.get(order_id)
-            return dict(o) if o else None
-        row = self._sql("SELECT data FROM mock_orders WHERE id = ?", (order_id,)).fetchone()
-        return json.loads(row[0]) if row else None
-
-    def _get_by_request(self, request_id: str) -> dict | None:
-        if self._db is None:
-            order_id = self._by_request.get(request_id)
-            return self._get(order_id) if order_id else None
-        row = self._sql("SELECT data FROM mock_orders WHERE request_id = ?", (request_id,)).fetchone()
-        return json.loads(row[0]) if row else None
-
-    def _insert(self, o: dict) -> dict:
-        """Store a new order; if another process stored one for this request first, return that one."""
-        if self._db is None:
-            self._orders[o["id"]] = o
-            self._by_request[o["request_id"]] = o["id"]
-            return o
-        try:
-            self._sql("INSERT INTO mock_orders (id, request_id, data) VALUES (?,?,?)", (o["id"], o["request_id"], json.dumps(o)))
-        except sqlite3.IntegrityError:
-            existing = self._get_by_request(o["request_id"])
-            if existing is None:
-                raise PayPalError("Mock PayPal storage conflict", 409) from None
-            return existing
-        return o
-
-    def _update(self, old: dict, new: dict) -> bool:
-        """Compare-and-swap: only succeeds if the stored order is still `old`."""
-        if self._db is None:
-            self._orders[new["id"]] = new
-            return True
-        cur = self._sql("UPDATE mock_orders SET data = ? WHERE id = ? AND data = ?", (json.dumps(new), new["id"], json.dumps(old)))
-        return cur.rowcount == 1
-
-    @staticmethod
-    def _result(o: dict) -> OrderResult:
-        return OrderResult(o["id"], o["status"], o.get("approve_url"), o.get("capture_id"), o.get("vault_id"), dict(o))
-
-    # ---- PayPal-shaped API --------------------------------------------------
-    def get_order(self, order_id: str) -> dict | None:
-        with self._lock:
-            return self._get(order_id)
-
-    def lookup(self, order_id: str) -> OrderResult | None:
-        o = self.get_order(order_id)
-        return self._result(o) if o else None
-
-    def verify_webhook(self, headers, body) -> bool:
-        return False  # the offline mock never sends webhooks, so nothing is genuine
-
-    def create_order(self, cart, request_id, custom_id, *, vault_id=None, save_wallet=False) -> OrderResult:
-        with self._lock:
-            existing = self._get_by_request(request_id)
-            if existing:
-                return self._result(existing)
-            order_id = "MOCK-" + uuid.uuid4().hex[:12].upper()
-            o = {"id": order_id, "request_id": request_id, "amount": str(cart.total), "currency": cart.currency,
-                 "custom_id": custom_id, "save_wallet": save_wallet}
-            if vault_id:
-                o.update(status="COMPLETED", capture_id="CAP-" + uuid.uuid4().hex[:10].upper(), vault_id=vault_id)
-            else:
-                o.update(status="PAYER_ACTION_REQUIRED", approve_url=f"{settings.public_base_url}/mock-paypal/approve/{order_id}")
-            return self._result(self._insert(o))
-
-    def approve(self, order_id: str) -> None:
-        with self._lock:
-            o = self._get(order_id)
-            if o is None:
-                raise PayPalError("order not found", 404)
-            if o["status"] == "PAYER_ACTION_REQUIRED":
-                self._update(o, {**o, "status": "APPROVED"})  # a lost race means someone else already moved it on
-
-    def capture(self, order_id, request_id) -> OrderResult:
-        with self._lock:
-            o = self._get(order_id)
-            if o is None:
-                raise PayPalError("order not found", 404)
-            if o["status"] == "COMPLETED":  # idempotent
-                return self._result(o)
-            if o["status"] != "APPROVED":
-                raise PayPalError("ORDER_NOT_APPROVED", 422)
-            new = {**o, "status": "COMPLETED", "capture_id": "CAP-" + uuid.uuid4().hex[:10].upper()}
-            if new.get("save_wallet"):
-                new["vault_id"] = "VAULT-" + uuid.uuid4().hex[:8].upper()
-            if self._update(o, new):
-                return self._result(new)
-            # Another process captured it between our read and write: return its capture, never a second one.
-            current = self._get(order_id)
-            if current and current["status"] == "COMPLETED":
-                return self._result(current)
-            raise PayPalError("Mock PayPal order changed during capture", 409)
+    name = "paypal"
+    label = "PayPal"
+    currencies: tuple[str, ...] = PAYPAL_CURRENCIES
+    id_prefix = "MOCK-"
+    approve_path = "/mock-paypal/approve"
+    error = PayPalError
+    table = "mock_orders"
 
 
-def make_client(data_dir: Path | None = None) -> PayPalClient:
-    """Sandbox client, or the offline mock (persisted under data_dir when given)."""
+def make_paypal(data_dir: Path | None = None, site_url: str | None = None) -> SandboxPayPal | MockPayPal:
+    """Sandbox client, or the offline mock (persisted under data_dir when given). site_url is the
+    store's address, which return and approve links point at."""
     if settings.paypal_mode == "sandbox":
         return SandboxPayPal(settings.paypal_client_id, settings.paypal_client_secret, settings.paypal_base_url,
-                             webhook_id=settings.paypal_webhook_id)
-    return MockPayPal(data_dir / "mock_paypal.db" if data_dir is not None else None)
+                             webhook_id=settings.paypal_webhook_id, site_url=site_url)
+    return MockPayPal(data_dir / "mock_paypal.db" if data_dir is not None else None, site_url=site_url)
