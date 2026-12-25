@@ -13,6 +13,9 @@ except ImportError:  # pragma: no cover
     pass
 
 
+_DATA = Path(__file__).resolve().parent.parent / "data"
+
+
 def _bool(name: str, default: bool) -> bool:
     raw = os.getenv(name)
     if raw is None:
@@ -32,7 +35,14 @@ class Settings:
     # for the sandbox app. Off by default: every order then goes through PayPal approval.
     vault_enabled: bool = _bool("VAULT_ENABLED", False)
     public_base_url: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
-    currency: str = os.getenv("CURRENCY", "USD")
+    # The server runs two stores (app/stores.py): the US store at /us and the Indian store at /in.
+    # This one answers paths without a prefix, and / opens it.
+    default_store: str = os.getenv("DEFAULT_STORE", "us").strip().lower()
+    # Payment rails this server offers, in order of preference. A new mandate signs one of
+    # them: the first that can charge the store's currency, unless the person picks another.
+    payment_rails: tuple[str, ...] = tuple(r.strip().lower() for r in os.getenv("PAYMENT_RAILS", "upi,paypal").split(",") if r.strip())
+    # "mock": an offline UPI checkout simulator. ("test" will mean Razorpay test mode: roadmap phase B.)
+    upi_mode: str = os.getenv("UPI_MODE", "mock")
     brand_name: str = os.getenv("BRAND_NAME", "Mandate Demo Store")
 
     anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")
@@ -53,7 +63,8 @@ class Settings:
     cleanup_interval_seconds: float = float(os.getenv("CLEANUP_INTERVAL_SECONDS", "300"))
     # An order not approved on PayPal within this time expires and its budget is released.
     approval_timeout_minutes: float = float(os.getenv("APPROVAL_TIMEOUT_MINUTES", "180"))
-    catalog_path: Path = Path(os.getenv("CATALOG_PATH", str(Path(__file__).resolve().parent.parent / "data" / "catalog.json")))
+    # The US store's catalogue. The Indian store's is data/catalog-in.json.
+    catalog_path: Path = Path(os.getenv("CATALOG_PATH", str(_DATA / "catalog.json")))
 
 
 settings = Settings()

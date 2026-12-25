@@ -5,6 +5,8 @@ and every purchase still passes the same mandate gateway.
 
 Run:  MANDATE_ID=im_xxx python -m app.mcp_server            (stdio)
       MANDATE_ID=im_xxx python -m app.mcp_server --http     (streamable HTTP)
+
+The mandate must be in the store named by MANDATE_STORE (us or in; default DEFAULT_STORE).
 """
 from __future__ import annotations
 
@@ -18,6 +20,9 @@ from .cleanup_job import CleanupJob
 from .config import settings
 from .container import get_gateway
 from .keystore import KeystoreError
+from .stores import default_store
+
+STORE = os.getenv("MANDATE_STORE", "").strip().lower() or default_store().code
 
 server = MCPServer(
     "mandate-paypal",
@@ -36,7 +41,7 @@ def _toolbox() -> ToolBox:
     mandate_id = os.getenv("MANDATE_ID", "")
     if not mandate_id:
         raise RuntimeError("Set MANDATE_ID to the mandate this MCP session may spend under.")
-    return ToolBox(get_gateway(), mandate_id)
+    return ToolBox(get_gateway(STORE), mandate_id)
 
 
 @server.tool(description="Search the catalog by keyword.")
@@ -63,8 +68,8 @@ if __name__ == "__main__":
     if not settings.demo_mode:
         sys.exit("The in-process MCP server needs DEMO_MODE=1 (it signs with the built-in agent key).")
     try:  # open the keys now, so a missing or wrong MANDATE_KEK stops it here with a clear message
-        get_gateway()
+        get_gateway(STORE)
     except KeystoreError as exc:
         sys.exit(f"Cannot start: {exc}")
-    CleanupJob(get_gateway, settings.cleanup_interval_seconds).start()  # daemon thread, ends with the process
+    CleanupJob(lambda: get_gateway(STORE), settings.cleanup_interval_seconds).start()  # daemon thread, ends with the process
     server.run("streamable-http" if "--http" in sys.argv else "stdio")

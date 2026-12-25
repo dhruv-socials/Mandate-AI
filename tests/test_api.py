@@ -30,7 +30,7 @@ def test_approve_flow_over_http(client):
     r = client.post("/api/purchase", json={"mandate_id": m, "product_id": "gro-rice-5kg", "quantity": 1}).json()
     assert r["status"] == "awaiting_approval"
     page = client.get(f"/mock-paypal/approve/{r['order_id']}")
-    assert page.status_code == 200 and "Checkout simulator" in page.text
+    assert page.status_code == 200 and "PayPal checkout simulator" in page.text
     done = client.post(f"/mock-paypal/approve/{r['order_id']}", data={"decision": "approve"}, follow_redirects=True)
     assert done.status_code == 200
     orders = client.get("/api/state").json()["orders"]

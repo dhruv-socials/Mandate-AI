@@ -1,4 +1,8 @@
-"""FastAPI app: REST API, PayPal return/cancel handlers and the web UI."""
+"""FastAPI app: REST API, payment return/cancel handlers and the web UI.
+
+One server runs two stores (app/stores.py): every path works under /us (the US store) and
+/in (the Indian store); without a prefix it means DEFAULT_STORE, and / opens that store.
+"""
 from __future__ import annotations
 
 import html as htmllib
@@ -8,6 +12,7 @@ import mimetypes
 import os
 from contextlib import asynccontextmanager, suppress
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -27,7 +32,9 @@ from .demo_agent import SCRIPTS, ScriptedClient
 from .gateway import MandateNotActive
 from .keystore import KeystoreError
 from .models import Constraints
-from .paypal import MockPayPal, PayPalError
+from .money import money_text
+from .rails import MockRail, PaymentError, default_rail
+from .stores import current_store, default_store, reset_store, split_path, stores, use_store
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -37,25 +44,60 @@ async def lifespan(_app: FastAPI):
     # Open the keys now: a missing or wrong MANDATE_KEK stops the server at start-up with a clear
     # message, instead of every request failing later.
     try:
-        get_gateway()
+        for code in stores():
+            get_gateway(code)
     except KeystoreError as exc:
         log.error("Cannot start: %s", exc)
         raise
     # Serverless (Vercel) has no long-lived process to run a background thread in.
-    job = CleanupJob(get_gateway, 0 if os.getenv("VERCEL") else settings.cleanup_interval_seconds)
-    job.start()
+    interval = 0 if os.getenv("VERCEL") else settings.cleanup_interval_seconds
+    jobs = [CleanupJob(partial(get_gateway, code), interval) for code in stores()]
+    for job in jobs:
+        job.start()
     try:
         yield
     finally:
-        job.stop()
+        for job in jobs:
+            job.stop()
 
 
-app = FastAPI(title="Mandate for PayPal", version="0.1.0", lifespan=lifespan,
-              description="A signed spending mandate that keeps AI shopping agents inside the limits a user set, enforced before any PayPal call.")
+class StoreRouting:
+    """Picks the store from the path: /in/api/state runs /api/state in the Indian store.
+
+    Paths without a store prefix use the default store. / and a bare /us or /in redirect to
+    the store's page with a trailing slash, so the web app's relative URLs stay in its store.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        code, path = split_path(scope["path"])
+        if path in ("", "/") and not (code and scope["path"].endswith("/")):
+            query = scope.get("query_string", b"").decode("latin-1")
+            target = f"/{code or default_store().code}/" + (f"?{query}" if query else "")
+            await RedirectResponse(target, status_code=307)(scope, receive, send)
+            return
+        if code:
+            scope = {**scope, "path": path, "raw_path": path.encode("utf-8")}
+        token = use_store(code)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_store(token)
+
+
+app = FastAPI(title="Mandate", version="0.1.0", lifespan=lifespan,
+              description="A signed spending mandate that keeps AI shopping agents inside the limits a user set, "
+                          "enforced before any payment provider (UPI, PayPal) is called.")
 # The web app is native ES modules, which browsers refuse to run unless served as JavaScript;
 # some Windows machines map .js to text/plain in the registry, which mimetypes would pick up.
 mimetypes.add_type("text/javascript", ".js")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.add_middleware(StoreRouting)
 
 
 # ----------------------------------------------------------------------------- schemas
@@ -68,6 +110,9 @@ class MandateIn(BaseModel):
     max_quantity_per_item: int = Field(default=5, ge=1, le=100)
     valid_days: int = Field(default=30, ge=1, le=365)
     budget_period: Literal["once", "week", "month"] = "once"
+    # How purchases are paid ("upi", "paypal"). Empty: the server's first rail for its currency;
+    # when changing limits, the mandate keeps the rail it had.
+    payment_rail: str | None = Field(default=None, max_length=32)
 
 
 class AgentIn(BaseModel):
@@ -123,7 +168,8 @@ def _cart_summary(cart_jws: str) -> dict:
 
 def _order_view(o: dict) -> dict:
     return {
-        "paypal_order_id": o["paypal_order_id"],
+        "order_id": o["provider_order_id"],
+        "rail": o["rail"],
         "payment_mandate_id": o["payment_mandate_id"],
         "mandate_id": o["mandate_id"],
         "amount": o["amount"],
@@ -152,12 +198,16 @@ def healthz() -> dict:
 @app.get("/api/config")
 def config() -> dict:
     gw = get_gateway()
+    store = current_store()
     return {
-        "paypal_mode": gw.paypal.mode,
+        "store": {"code": store.code, "name": store.name},
+        "stores": [{"code": st.code, "name": st.name, "short": st.short, "currency": st.currency, "url": f"{st.prefix}/"} for st in stores().values()],
+        "rails": [{"name": name, "label": r.label, "mode": r.mode, "currencies": list(r.currencies)} for name, r in gw.rails.items()],
+        "default_rail": default_rail(gw.rails, store.currency),
         "vault_enabled": gw.vault_enabled,
         "agent_ready": bool(settings.anthropic_api_key),
         "model": settings.anthropic_model,
-        "currency": settings.currency,
+        "currency": store.currency,
         "demo_mode": settings.demo_mode,
         "identities": {"user": gw.user.did, "agent": gw.agent.did, "merchant": gw.merchant.identity.did},
         "categories": sorted({p["category"] for p in gw.catalog.products.values()}),
@@ -186,7 +236,7 @@ def state(user_id: str = Depends(current_user)) -> dict:
             "budget": gw.budget(intent.id),
         })
     visible: set[str] = {str(m["id"]) for m in mandates}
-    orders = [_order_view(o) for o in gw.ledger.list_orders(user_id=user_id) if o["mandate_id"] in visible and o["paypal_order_id"]]
+    orders = [_order_view(o) for o in gw.ledger.list_orders(user_id=user_id) if o["mandate_id"] in visible and o["provider_order_id"]]
     events = [e for e in gw.ledger.events(user_id=user_id, limit=80) if e["mandate_id"] in visible]
     return {"mandates": mandates, "orders": orders, "denials": _denials(gw, user_id, visible),
             "events": events[:40], "chain": gw.ledger.verify_chain()}
@@ -222,19 +272,27 @@ def _denials(gw, user_id: str, visible: set[str], limit: int = 100) -> list[dict
     return out
 
 
-def _constraints(body: MandateIn) -> Constraints:
+def _constraints(body: MandateIn, keep_rail: str | None = None) -> Constraints:
+    gw = get_gateway()
+    currency = current_store().currency
+    rail = body.payment_rail or keep_rail or default_rail(gw.rails, currency)
+    if not rail or rail not in gw.rails:
+        raise HTTPException(422, f"This server doesn't offer {rail or 'any payment rail'} for payments.")
+    if currency not in gw.rails[rail].currencies:
+        raise HTTPException(422, f"{gw.rails[rail].label} can't charge in {currency}.")
     if body.step_up_above > body.per_txn_max:
         raise HTTPException(422, "The step-up threshold should not exceed the per-purchase cap.")
     if body.per_txn_max > body.total_max:
         raise HTTPException(422, "The per-purchase cap cannot exceed the total budget.")
     return Constraints(
-        currency=settings.currency,
+        currency=currency,
         per_txn_max=body.per_txn_max,
         total_max=body.total_max,
         step_up_above=body.step_up_above,
         allowed_categories=body.allowed_categories,
         max_quantity_per_item=body.max_quantity_per_item,
         budget_period=body.budget_period,
+        payment_rail=rail,
     )
 
 
@@ -247,7 +305,11 @@ def create_mandate(body: MandateIn, user_id: str = Depends(current_user)) -> dic
 def amend_mandate(mandate_id: str, body: MandateIn, user_id: str = Depends(current_user)) -> dict:
     """Change a mandate's limits: signs a new version linked to this one. What was spent carries over."""
     _own_mandate(user_id, mandate_id)
-    cons = _constraints(body)
+    try:
+        old, _ = get_gateway().load_intent(mandate_id)
+    except (KeyError, SignatureError):
+        raise HTTPException(404, "Mandate not found") from None
+    cons = _constraints(body, keep_rail=old.constraints.payment_rail)
     try:
         return get_gateway().amend_mandate(mandate_id, body.description, cons, valid_days=body.valid_days)
     except MandateNotActive:
@@ -303,19 +365,21 @@ def manual_purchase(body: PurchaseIn, user_id: str = Depends(current_user)) -> d
 
 @app.get("/api/attacks")
 def list_attacks() -> dict:
-    return {"attacks": [{"id": a[0], "name": a[1], "owasp": a[2], "description": a[4], "expected": a[5]} for a in attacks.ATTACKS]}
+    cur = current_store().currency
+    return {"attacks": [{"id": a[0], "name": attacks.describe(a[1], cur), "owasp": a[2], "description": attacks.describe(a[4], cur),
+                         "expected": a[5]} for a in attacks.ATTACKS]}
 
 
 @app.post("/api/attacks/run")
 def run_attacks(user_id: str = Depends(current_user)) -> dict:
     """Run every attack on an isolated in-memory gateway; real data and PayPal are never touched."""
-    return attacks.run_all(attacks.isolated_gateway())
+    return attacks.run_all(attacks.isolated_gateway(current_store().currency))
 
 
 @app.post("/api/attacks/{attack_id}")
 def run_one_attack(attack_id: str, user_id: str = Depends(current_user)) -> dict:
     try:
-        return attacks.run_attack(attacks.isolated_gateway(), attack_id).to_dict()
+        return attacks.run_attack(attacks.isolated_gateway(current_store().currency), attack_id).to_dict()
     except KeyError:
         raise HTTPException(404, "Unknown attack") from None
 
@@ -347,21 +411,26 @@ def cancel_order(order_id: str, user_id: str = Depends(current_user)) -> dict:
 
 
 # ----------------------------------------------------------------------------- PayPal redirects
+def _home() -> str:
+    """The current store's page, where the buyer lands after a payment step."""
+    return f"{current_store().prefix}/"
+
+
 @app.get("/paypal/return", include_in_schema=False)
 def paypal_return(token: str) -> RedirectResponse:
     """PayPal sends the buyer here after approval; `token` is the PayPal order id."""
     try:
         result = get_gateway().complete_approval(token)
     except KeyError:
-        return RedirectResponse(f"/?paypal=unknown&order={token}", status_code=303)
-    return RedirectResponse(f"/?paypal={result['status']}&order={token}", status_code=303)
+        return RedirectResponse(f"{_home()}?paypal=unknown&order={token}", status_code=303)
+    return RedirectResponse(f"{_home()}?paypal={result['status']}&order={token}", status_code=303)
 
 
 @app.get("/paypal/cancel", include_in_schema=False)
 def paypal_cancel(token: str) -> RedirectResponse:
     with suppress(KeyError):  # an order we never made: nothing to cancel
         get_gateway().cancel(token)
-    return RedirectResponse(f"/?paypal=cancelled&order={token}", status_code=303)
+    return RedirectResponse(f"{_home()}?paypal=cancelled&order={token}", status_code=303)
 
 
 MAX_WEBHOOK_BYTES = 256 * 1024  # PayPal events are a few KB
@@ -378,43 +447,102 @@ async def paypal_webhook(request: Request) -> JSONResponse:
     if len(body) > MAX_WEBHOOK_BYTES:
         return JSONResponse({"error": "too large"}, status_code=413)
     gw = get_gateway()
+    if "paypal" not in gw.rails:
+        return JSONResponse({"error": "PayPal is not offered by this server"}, status_code=404)
     try:
         genuine = await run_in_threadpool(gw.paypal.verify_webhook, dict(request.headers), body)
-    except PayPalError:
+    except PaymentError:
         return JSONResponse({"error": "could not verify the webhook right now"}, status_code=503)
     if not genuine:
         return JSONResponse({"error": "webhook signature not verified"}, status_code=400)
     return JSONResponse(await run_in_threadpool(gw.handle_webhook, json.loads(body)))
 
 
-# ----------------------------------------------------------------------------- offline mock checkout
-@app.get("/mock-paypal/approve/{order_id}", include_in_schema=False)
-def mock_checkout(order_id: str) -> HTMLResponse:
+# ----------------------------------------------------------------------------- UPI redirects
+@app.get("/upi/return", include_in_schema=False)
+def upi_return(token: str) -> RedirectResponse:
+    """The buyer approved the UPI request (in the simulator, or later in their UPI app)."""
+    try:
+        result = get_gateway().complete_approval(token)
+    except KeyError:
+        return RedirectResponse(f"{_home()}?payment=unknown&order={token}", status_code=303)
+    return RedirectResponse(f"{_home()}?payment={result['status']}&order={token}", status_code=303)
+
+
+@app.get("/upi/cancel", include_in_schema=False)
+def upi_cancel(token: str) -> RedirectResponse:
+    with suppress(KeyError):
+        get_gateway().cancel(token)
+    return RedirectResponse(f"{_home()}?payment=cancelled&order={token}", status_code=303)
+
+
+# ----------------------------------------------------------------------------- offline mock checkouts
+# What each rail's simulator says, and where it sends the buyer afterwards.
+SIMULATORS = {
+    "paypal": {"approve": "Approve payment", "return": "/paypal/return", "cancel": "/paypal/cancel",
+               "note": "This page stands in for the PayPal approval step while the server runs with PAYPAL_MODE=mock. "
+                       "It is not PayPal and no money moves. With PAYPAL_MODE=sandbox, you approve on PayPal's own sandbox checkout instead."},
+    "upi": {"approve": "Approve with UPI PIN", "return": "/upi/return", "cancel": "/upi/cancel",
+            "note": "This page stands in for your UPI app while the server runs with UPI_MODE=mock. It is not a bank "
+                    "or a UPI app and no money moves. With a real provider, you approve the request in your own UPI app."},
+}
+
+
+def _mock_rail(rail_name: str, order_id: str) -> MockRail:
+    rail = get_gateway().rails.get(rail_name)
+    if not isinstance(rail, MockRail) or rail.get_order(order_id) is None:
+        raise HTTPException(404, "This checkout simulator only runs with the offline mock")
+    return rail
+
+
+def _checkout_page(rail_name: str, order_id: str) -> HTMLResponse:
+    rail = _mock_rail(rail_name, order_id)
     gw = get_gateway()
-    if not isinstance(gw.paypal, MockPayPal) or gw.paypal.get_order(order_id) is None:
-        raise HTTPException(404, "Mock checkout is only available in PAYPAL_MODE=mock")
     order = gw.ledger.get_order(order_id)
-    summary = _cart_summary(order["cart_jws"]) if order else {"product": "Unknown", "quantity": 1}
+    summary = _cart_summary(order["cart_jws"]) if order else {"product": "Unknown", "quantity": 1, "merchant_id": ""}
+    currency = order["currency"] if order else current_store().currency
     html = (STATIC / "mock_checkout.html").read_text(encoding="utf-8")
     fields = {
+        "{{RAIL}}": rail.label,
         "{{ORDER_ID}}": order_id,
         "{{PRODUCT}}": summary["product"],
         "{{QUANTITY}}": str(summary["quantity"]),
-        "{{AMOUNT}}": (("$" if (order or {}).get("currency", settings.currency) == "USD" else "") + (order["amount"] if order else "0.00")),
-        "{{CURRENCY}}": order["currency"] if order else settings.currency,
+        "{{PAYEE}}": gw.catalog.merchants.get(str(summary.get("merchant_id", "")), {}).get("name", "The store"),
+        "{{AMOUNT}}": money_text(order["amount"] if order else "0", currency),
+        "{{CURRENCY}}": currency,
+        "{{APPROVE}}": SIMULATORS[rail_name]["approve"],
+        "{{NOTE}}": SIMULATORS[rail_name]["note"],
     }
     for key, value in fields.items():
         html = html.replace(key, htmllib.escape(str(value)))
     return HTMLResponse(html)
 
 
+async def _checkout_decide(rail_name: str, order_id: str, request: Request) -> RedirectResponse:
+    rail = _mock_rail(rail_name, order_id)
+    form = await request.form()
+    sim = SIMULATORS[rail_name]
+    if form.get("decision") == "approve":
+        rail.approve(order_id)
+        return RedirectResponse(f"{current_store().prefix}{sim['return']}?token={order_id}", status_code=303)
+    return RedirectResponse(f"{current_store().prefix}{sim['cancel']}?token={order_id}", status_code=303)
+
+
+@app.get("/mock-paypal/approve/{order_id}", include_in_schema=False)
+def mock_checkout(order_id: str) -> HTMLResponse:
+    return _checkout_page("paypal", order_id)
+
+
 @app.post("/mock-paypal/approve/{order_id}", include_in_schema=False)
 async def mock_checkout_decide(order_id: str, request: Request) -> RedirectResponse:
-    gw = get_gateway()
-    if not isinstance(gw.paypal, MockPayPal) or gw.paypal.get_order(order_id) is None:
-        raise HTTPException(404)
-    form = await request.form()
-    if form.get("decision") == "approve":
-        gw.paypal.approve(order_id)
-        return RedirectResponse(f"/paypal/return?token={order_id}", status_code=303)
-    return RedirectResponse(f"/paypal/cancel?token={order_id}", status_code=303)
+    return await _checkout_decide("paypal", order_id, request)
+
+
+@app.get("/mock-upi/approve/{order_id}", include_in_schema=False)
+def mock_upi_checkout(order_id: str) -> HTMLResponse:
+    return _checkout_page("upi", order_id)
+
+
+@app.post("/mock-upi/approve/{order_id}", include_in_schema=False)
+async def mock_upi_checkout_decide(order_id: str, request: Request) -> RedirectResponse:
+    return await _checkout_decide("upi", order_id, request)
