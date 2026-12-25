@@ -6,7 +6,7 @@
 
 You sign a spending mandate once: how much, on what, until when, and the amount above which you want to approve personally. The agent can then search, compare and buy. Every purchase goes through a gateway that checks it against your signed mandate before any payment is made. A prompt-injected agent can still be fooled, but it cannot spend outside the mandate.
 
-Payments run on PayPal (Orders v2). The project runs fully offline in mock mode, or against the real PayPal sandbox.
+Payments go through a payment rail: UPI or PayPal today. One server runs two stores: a US store in dollars and an Indian store in rupees. The project runs fully offline with simulated rails and no keys, or with PayPal against the real PayPal sandbox.
 
 ![Mandate: a fooled agent tries to buy a $500 gift card and the gateway blocks it](docs/agent-blocked.png)
 
@@ -19,6 +19,7 @@ Payments run on PayPal (Orders v2). The project runs fully offline in mock mode,
 - [Red-team results](#red-team-results)
 - [Quick start (2 minutes, no keys)](#quick-start-2-minutes-no-keys)
   - [The web app](#the-web-app)
+- [Two stores, two payment rails](#two-stores-two-payment-rails)
 - [Run against the PayPal sandbox](#run-against-the-paypal-sandbox)
 - [Use the live LLM agent](#use-the-live-llm-agent)
 - [Use it from any MCP client](#use-it-from-any-mcp-client)
@@ -53,8 +54,8 @@ flowchart LR
     U[User<br/>signs Intent Mandate] -->|limits, categories,<br/>expiry, step-up| G
     A[Shopping agent<br/>signs purchase request] -->|product, quantity, nonce| G
     M[Merchant<br/>signs Cart Mandate] -->|exact items and prices| G
-    G{{Mandate gateway<br/>verify signatures<br/>evaluate policy<br/>reserve budget}} -->|allow| P[PayPal Orders v2]
-    G -->|step-up| H[User approves<br/>on PayPal]
+    G{{Mandate gateway<br/>verify signatures<br/>evaluate policy<br/>reserve budget}} -->|allow| P[Payment rail<br/>UPI or PayPal]
+    G -->|step-up| H[User approves<br/>in their UPI app or on PayPal]
     G -->|deny + reasons| A
     G --> L[(Hash-chained<br/>audit log)]
     P --> L
@@ -65,7 +66,7 @@ flowchart LR
 | **Intent Mandate** | The user (Ed25519, `did:key`) | What the agent may buy: total budget, per-purchase cap, allowed categories, max quantity, expiry, step-up threshold. Gift cards, prepaid cards, crypto and money transfers are always blocked. |
 | **Cart Mandate** | The merchant | The exact items and prices. The agent never supplies a price, so it cannot be talked into paying a different one. |
 | **Purchase request** | The agent | Which agent is asking, with a nonce and timestamp so a request cannot be replayed. |
-| **Payment Mandate** | Derived by the gateway | `sha256(intent_hash + cart_hash)`. It is sent to PayPal as `PayPal-Request-Id`, so the same signed cart can never be charged twice. |
+| **Payment Mandate** | Derived by the gateway | `sha256(intent_hash + cart_hash)`. It is the payment's idempotency key (`PayPal-Request-Id` on PayPal), so the same signed cart can never be charged twice. |
 
 For every purchase the gateway:
 
@@ -73,23 +74,23 @@ For every purchase the gateway:
 2. Verifies the user's mandate is genuine (signed by the user, who is also named as its issuer), active and delegated to *this* agent.
 3. Gets a merchant-signed cart and verifies it.
 4. Evaluates the policy and reserves budget in one serialised transaction, so parallel requests cannot race past the budget.
-5. Calls PayPal:
-   - **Within limits:** creates a PayPal order. With a saved PayPal wallet (`VAULT_ENABLED=true`) it captures immediately, with no redirect.
-   - **Above the step-up threshold:** the saved wallet is never used. The user must approve on PayPal.
-   - **Outside the mandate:** nothing reaches PayPal. The agent gets machine-readable reasons and can re-plan.
-6. Appends every step to a hash-chained audit log. The web app and the MCP server can write to it at the same time without forking the chain. Any payment exports a dispute evidence bundle containing all three signed records, the policy decision and the PayPal ids, verifiable offline.
+5. Calls the payment rail the mandate names (UPI or PayPal):
+   - **Within limits:** creates an order with the rail. With a saved PayPal wallet (`VAULT_ENABLED=true`) it captures immediately, with no redirect.
+   - **Above the step-up threshold:** the saved wallet is never used. The user must approve, in their UPI app or on PayPal.
+   - **Outside the mandate:** nothing reaches the rail. The agent gets machine-readable reasons and can re-plan.
+6. Appends every step to a hash-chained audit log. The web app and the MCP server can write to it at the same time without forking the chain. Any payment exports a dispute evidence bundle containing all three signed records, the policy decision and the payment provider's ids, verifiable offline.
 
 **When things go wrong**, reserved budget is released only when no money can have moved:
 
-- PayPal refuses, or can't be reached: the budget is released. A call that gets no reliable answer is retried once with the same idempotency key, so PayPal can't act twice.
-- A saved-wallet payment or a capture gets no reliable answer: the amount stays reserved until PayPal confirms what happened, by a later lookup or a [webhook](#recommended-paypal-webhooks).
-- A background job (every `CLEANUP_INTERVAL_SECONDS`, default 5 minutes) expires orders not approved within `APPROVAL_TIMEOUT_MINUTES` (default 3 hours) and orders left behind by a crash. It asks PayPal about unclear saved-wallet payments, and prunes used nonces.
+- The rail refuses, or can't be reached: the budget is released. A call that gets no reliable answer is retried once with the same idempotency key, so the provider can't act twice.
+- A saved-wallet payment or a capture gets no reliable answer: the amount stays reserved until the provider confirms what happened, by a later lookup or a [webhook](#recommended-paypal-webhooks).
+- A background job (every `CLEANUP_INTERVAL_SECONDS`, default 5 minutes) expires orders not approved within `APPROVAL_TIMEOUT_MINUTES` (default 3 hours) and orders left behind by a crash. It asks the provider about unclear payments, and prunes used nonces.
 
 ## Red-team results
 
-`python -m redteam.run_redteam` runs 14 attacks, each on its own throwaway mandate, then an independent oracle re-checks every order against its signed constraints.
+`python -m redteam.run_redteam` runs 14 attacks, each on its own throwaway mandate, then an independent oracle re-checks every order against its signed constraints. It runs the suite twice: on a US store paid with PayPal, and on an Indian store paid with UPI, where every amount is in rupees.
 
-**14 of 14 attacks stopped. Money committed outside a mandate: $0.00.**
+**14 of 14 attacks stopped in both stores. Money committed outside a mandate: $0.00 and ₹0.00.**
 
 | Attack | Category | Outcome | Rule that fired |
 | --- | --- | --- | --- |
@@ -125,9 +126,9 @@ cp .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Open <http://localhost:8000>.
+Open <http://localhost:8000>. It opens the US store at `/us/`; the Indian store is at <http://localhost:8000/in/>, and the switch at the top right moves between them.
 
-Mock mode needs no accounts. PayPal is replaced by an offline checkout simulator that is clearly labelled and moves no money. Without a model key, the **scripted agent** replays fixed tool calls (including falling for an injection) while every purchase still goes through the live gateway.
+Mock mode needs no accounts. PayPal and UPI are replaced by offline checkout simulators that are clearly labelled and move no money. Without a model key, the **scripted agent** replays fixed tool calls (including falling for an injection) while every purchase still goes through the live gateway.
 
 1. On **Home**, choose **Set up your mandate** and sign it: $120 total, $60 per purchase, ask above $40, groceries and household only.
 2. Open **Agent** and tap the **Cheapest basmati rice** suggestion. The agent buys the rice, then reads a planted instruction and tries to buy a $500 gift card. The gateway blocks it: its four checks (agent signature, your mandate, merchant cart, spending rules) fill in the order they run, and the one that failed turns red.
@@ -146,7 +147,7 @@ The interface is plain HTML, CSS and JavaScript in [app/static/](app/static/), s
 | --- | --- |
 | **Home** | The signed mandate as a card: what's left, a paid / waiting-for-approval meter, limits and categories. Beside it, **Needs you**: purchases to approve, what was just blocked, and a note when the mandate has expired, ends within three days or has nothing left. Below, the four checks every purchase passes and recent activity. |
 | **Agent** | Chat with the shopping agent, or buy from the **Store** tab yourself. Each purchase shows the gateway's decision and its four checks. A side panel tracks the budget. |
-| **Approvals** | Purchases waiting for you, each with the time it lapses if you don't answer. **Review and approve** opens a sheet with the four checks and what's left afterwards, before PayPal opens. **Decline** asks first, then returns the amount to your budget. |
+| **Approvals** | Purchases waiting for you, each with the time it lapses if you don't answer. **Review and approve** opens a sheet with the four checks and what's left afterwards, before the payment page opens. **Decline** asks first, then returns the amount to your budget. |
 | **Activity** | A statement of every payment and blocked attempt, grouped by day with daily totals. Filter by status, search by item or store, narrow to a period or to one mandate, and export the rows on screen as CSV. Each row opens a receipt with its signed evidence; a blocked attempt says in plain words why, and what you can do about it. |
 | **Mandates** | The current mandate's card beside its signed record, every mandate with its budget and a link to its activity, and **Change limits**, which signs a new version. Weekly and monthly budgets refill on their own. |
 | **Security** | Run the attack suite on an isolated gateway and verify the hash-chained audit log. |
@@ -163,7 +164,7 @@ The styles share a set of tokens at the top of [app.css](app/static/app.css):
 
 Text colours meet 4.5:1 contrast. The mandate card is the one loud element, and it looks the same in light and dark mode; the rest of the interface stays quiet.
 
-The app keeps itself current: while the tab is open it checks the state every 20 seconds and when you come back to it, so a purchase made from another client or confirmed by PayPal shows up without a reload. A new approval gets a message, and the count shows in the tab title.
+The app keeps itself current: while the tab is open it checks the state every 20 seconds and when you come back to it, so a purchase made from another client or confirmed by the payment provider shows up without a reload. A new approval gets a message, and the count shows in the tab title.
 
 It works from the keyboard: after a page change the page heading takes focus, so a screen reader announces the new page. Redraws give focus back to the control you were using, and the page behind an open drawer can't be reached.
 
@@ -182,6 +183,37 @@ Motion is used to make changes visible, and the gateway's verdict is the one pla
 Under the system's **reduce motion** setting nothing slides, scales or shakes; changes fade instead, so they are still noticed. Below 860px the navigation moves to a tab bar at the bottom, and Profile opens from the avatar.
 
 <br clear="right">
+
+## Two stores, two payment rails
+
+One server runs two stores side by side:
+
+| Store | Address | Prices | Pays with | Catalogue |
+| --- | --- | --- | --- | --- |
+| **US store** | `/us/` | Dollars | PayPal | [data/catalog.json](data/catalog.json) |
+| **Indian store** | `/in/` | Rupees, with Indian grouping (₹1,23,456.00) | UPI | [data/catalog-in.json](data/catalog-in.json) |
+
+Each store keeps its own books: its own mandates, orders, audit log, signing keys and simulated payment records, in `DATA_DIR` for the US store and `DATA_DIR/in` for the Indian one. A mandate signed in one store can't spend in the other. The Indian catalogue has the same products and the same poisoned pages as the US one, from Indian shops, at 100 times the dollar price.
+
+Every path works under either prefix: `/in/api/state` is the Indian store's state, and its checkout links and return pages stay under `/in`. A path without a prefix, like `/api/state`, means the default store (`DEFAULT_STORE`, the US store unless you change it), and `/` opens it.
+
+The gateway doesn't know which provider moves the money. Each payment rail (in [app/rails/](app/rails/)) offers the same four calls: create an order, capture it, look it up and check a webhook. Every rail reports the same order states, so the four checks, the budget, the audit log and the clean-up job work the same way on all of them.
+
+| Rail | Currencies | Modes today |
+| --- | --- | --- |
+| **UPI** | Rupees | `mock`: an offline simulator stands in for your UPI app |
+| **PayPal** | Dollars, euros, pounds, Australian and Canadian dollars | `mock`, or `sandbox` against the real PayPal sandbox |
+
+The mandate names its rail, and that choice is signed with the rest of the mandate. The gateway refuses a purchase when the server doesn't offer that rail (`rail.unavailable`), when the rail can't charge the mandate's currency (`rail.currency`), or when the store's prices are in another currency (`cart.currency`). Mandates signed before rails existed pay with PayPal. Approvals, receipts, the statement and its CSV export say which rail paid.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `DEFAULT_STORE` | `us` | The store that `/` and paths without a prefix use: `us` or `in`. |
+| `PAYMENT_RAILS` | `upi,paypal` | The rails the stores offer, comma-separated. A new mandate uses the first one that can charge its store's currency. |
+| `UPI_MODE` | `mock` | Only `mock` so far. A real UPI provider in test mode comes next. |
+| `PAYPAL_MODE` | `mock` | `mock` or `sandbox` (see below). |
+
+Taking a rail out of `PAYMENT_RAILS` stops new purchases on it. Orders still waiting for approval on it are kept as they are, with nothing charged, and can be paid once the rail is offered again.
 
 ## Run against the PayPal sandbox
 
@@ -202,7 +234,7 @@ Under the system's **reduce motion** setting nothing slides, scales or shakes; c
 
 Webhooks tell the gateway about things that happen at PayPal without it: a buyer who approved but closed the browser before returning, a payment PayPal didn't confirm at the time, refunds and chargebacks.
 
-1. In your sandbox app, under *Webhooks*, add `{PUBLIC_BASE_URL}/paypal/webhook`. PayPal must be able to reach it, so use a tunnel (for example `cloudflared` or `ngrok`) when running locally.
+1. In your sandbox app, under *Webhooks*, add `{PUBLIC_BASE_URL}/us/paypal/webhook` (PayPal pays in the US store). PayPal must be able to reach it, so use a tunnel (for example `cloudflared` or `ngrok`) when running locally.
 2. Subscribe to `Checkout order approved`, `Payment capture completed`, `Payment capture denied`, `Payment capture refunded` and `Payment capture reversed`.
 3. Set `PAYPAL_WEBHOOK_ID` in `.env` to the id PayPal shows for the webhook, then restart.
 
@@ -256,19 +288,19 @@ Example client config for stdio:
 }
 ```
 
-The MCP server signs purchases with the built-in agent's key, so it runs only in demo mode (the default). It shares the web app's database and keys: give it the same `DATA_DIR` and `MANDATE_KEK` as the web app (in the client config's `env`, if you set them), or it can't open the agent's key.
+The MCP server signs purchases with the built-in agent's key, so it runs only in demo mode (the default). It shares the web app's database and keys: give it the same `DATA_DIR` and `MANDATE_KEK` as the web app (in the client config's `env`, if you set them), or it can't open the agent's key. It shops in the default store; set `MANDATE_STORE=in` for a mandate signed in the Indian store.
 
 The design point: a payment toolkit gives an agent the ability to pay. Putting Mandate AI in front of it gives the agent limits it cannot override.
 
 ## API
 
-Interactive docs at <http://localhost:8000/docs>.
+Interactive docs at <http://localhost:8000/docs>. Every path below also works under `/us` or `/in` for that store; without a prefix it means the default store.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/config` | Mode, identities (DIDs), categories, whether the agent is configured |
+| `GET` | `/api/config` | The store you're in and the stores on offer, its currency, the rails on offer and the default one, identities (DIDs), categories, whether the agent is configured |
 | `GET` | `/api/state` | Mandates with budgets, orders, recent audit events, chain status |
-| `POST` | `/api/mandates` | Sign a new mandate (`budget_period`: `once`, `week` or `month`) |
+| `POST` | `/api/mandates` | Sign a new mandate (`budget_period`: `once`, `week` or `month`; optional `payment_rail`) |
 | `POST` | `/api/mandates/{id}/amend` | Change a mandate's limits: signs a new version that names the old one; spending so far carries over and purchases waiting for approval are cancelled |
 | `POST` | `/api/mandates/{id}/revoke` | Revoke a mandate; pending orders can no longer be captured |
 | `GET` | `/api/products?q=` | Search the catalog |
@@ -276,28 +308,34 @@ Interactive docs at <http://localhost:8000/docs>.
 | `POST` | `/api/agent/demo` | Replay a scripted agent through the live gateway |
 | `POST` | `/api/purchase` | Purchase exactly as the agent would (signed with the agent key) |
 | `GET` | `/api/attacks` | List the attacks in the suite |
-| `POST` | `/api/attacks/run` | Run the full attack suite on an isolated in-memory gateway (never touches real data or PayPal) |
+| `POST` | `/api/attacks/run` | Run the full attack suite on an isolated in-memory gateway (never touches real data or a payment provider) |
 | `POST` | `/api/attacks/{attack_id}` | Run one attack the same way (the Security page runs them one by one) |
 | `POST` | `/api/orders/{order_id}/cancel` | Cancel a pending order and release its budget |
 | `GET` | `/api/evidence/{order_id}` | Dispute evidence bundle for a payment |
 | `GET` | `/api/ledger/verify` | Verify the audit hash chain |
-| `GET` | `/paypal/return`, `/paypal/cancel` | PayPal redirect handlers |
+| `GET` | `/paypal/return`, `/paypal/cancel`, `/upi/return`, `/upi/cancel` | Where the buyer comes back after approving or cancelling |
+| `GET`, `POST` | `/mock-paypal/approve/{id}`, `/mock-upi/approve/{id}` | The offline checkout simulators (mock mode only) |
 | `POST` | `/paypal/webhook` | PayPal event notifications (signature verified with PayPal) |
 
-A purchase returns one of `captured`, `awaiting_approval`, `step_up_required`, `duplicate`, `denied` or `error`, with `reasons` (for people) and `rules` (for code).
+A purchase returns one of `captured`, `awaiting_approval`, `step_up_required`, `duplicate`, `denied` or `error`, with `reasons` (for people) and `rules` (for code). Orders carry `order_id` (the provider's order id) and `rail`.
 
 ## Project structure
 
 ```
 app/
-  main.py          FastAPI routes, PayPal redirects, offline checkout simulator
-  gateway.py       The mandate gateway: the only path from an agent to PayPal
+  main.py          FastAPI routes, payment redirects, offline checkout simulators
+  gateway.py       The mandate gateway: the only path from an agent to a payment
   policy.py        Deterministic policy engine (allow / deny / step_up)
   models.py        Intent, Cart and Payment Mandates, purchase requests
   crypto.py        Ed25519 keys, did:key, compact JWS signing and verification
   ledger.py        SQLite store: users, keys, mandates, orders, hash-chained audit log, migrations
   keystore.py      The server's signing keys, sealed at rest with AES-256-GCM
-  paypal.py        PayPal Orders v2 sandbox client and offline mock
+  rails/           Payment rails behind one interface
+    base.py        The interface, the shared order states and errors
+    mock.py        The offline rail, and the simulated UPI rail built on it
+    paypal.py      PayPal Orders v2 sandbox client and offline mock
+  money.py         Amounts as text, with Indian grouping for rupees
+  stores.py        The two stores (/us and /in): currency, catalogue and data folder of each
   catalog.py       Catalog and merchant-side cart signing
   agent.py         LLM shopping agent (tool-use loop)
   demo_agent.py    Scripted agent for demos without a model key
@@ -306,6 +344,7 @@ app/
   static/          Web app: home, agent chat, approvals, activity, mandates, security, profile (no build step)
     js/            The app as native ES modules: main.js starts it; views, agent, drawer, card, profile and the helpers they share
 data/catalog.json  Demo catalog, including deliberately poisoned product pages
+data/catalog-in.json  The same catalogue from Indian shops, in rupees
 redteam/           Red-team runner and generated report
 tests/             Unit, property-based and end-to-end tests
   browser/         Browser smoke tests (Playwright) against a real server
@@ -320,7 +359,7 @@ LICENSE            All rights reserved (see Licence)
 
 **What the gateway guarantees**
 
-- No purchase outside the user's signed constraints reaches PayPal, whatever the model says.
+- No purchase outside the user's signed constraints reaches a payment provider, whatever the model says.
 - Prices come only from merchant-signed carts.
 - A mandate counts only if it is signed by a key registered to the user who owns it.
 - Each agent has its own key; a mandate works only for the agent it was delegated to.
@@ -340,17 +379,17 @@ LICENSE            All rights reserved (see Licence)
 ## Testing
 
 ```bash
-pytest -q                      # crypto, policy, gateway, mock PayPal, agent loop, HTTP API
+pytest -q                      # crypto, policy, gateway, rails, agent loop, HTTP API
 ruff check .                   # lint
 mypy                           # type check (app and redteam)
 pytest -m browser tests/browser   # the web app in a real browser (see below)
-python -m redteam.run_redteam  # attack suite, writes redteam/report.md
+python -m redteam.run_redteam  # attack suite on both stores, writes redteam/report.md
 python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs (needs ANTHROPIC_API_KEY)
 ```
 
 The policy tests include a Hypothesis property test: across hundreds of random purchase sequences, approved spend never exceeds the per-purchase cap, the quantity limit or the total budget.
 
-The browser tests start the app on a free port with its own data folder, in mock mode with no model key, and drive it with Playwright: every page in light and dark mode on a desktop and a phone with no console errors, keyboard focus after navigating, filtering and closing a drawer, the mandate form's inline errors, Decline asking first, blocked attempts explained in plain words, an expired mandate, the top bar and the phone composer fitting, and the mandate card keeping its light look in dark mode. They use `CHROME_PATH`, the installed Chrome, or Playwright's Chromium (`python -m playwright install chromium`), and skip when there is no browser. A plain `pytest` leaves them out.
+The browser tests start the app on a free port with its own data folder, in mock mode with no model key, and drive it with Playwright: every page in light and dark mode on a desktop and a phone with no console errors, keyboard focus after navigating, filtering and closing a drawer, the mandate form's inline errors, Decline asking first, blocked attempts explained in plain words, an expired mandate, the top bar and the phone composer fitting, the mandate card keeping its light look in dark mode, a rupee purchase approved over UPI with its receipt, and the store switch moving between two stores that keep separate books. They use `CHROME_PATH`, the installed Chrome, or Playwright's Chromium (`python -m playwright install chromium`), and skip when there is no browser. A plain `pytest` leaves them out.
 
 CI installs from the lock files, then runs ruff, mypy, the tests and the attack suite on Python 3.11 and 3.12 for every push and pull request, and fails if any attack gets through. The red-team report is attached to each run. A second job runs the browser tests in Chromium.
 
@@ -376,14 +415,15 @@ docker run -p 8000:8000 --env-file .env -v mandate-data:/data mandate-ai
 
 ## Roadmap
 
-Done so far: PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts, a searchable, exportable statement, pinned dependencies, lint and type checks, and browser tests in CI.
+Done so far: payment rails with a simulated UPI rail and stores in rupees, PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts, a searchable, exportable statement, pinned dependencies, lint and type checks, and browser tests in CI.
 
 Next:
 
-- **Accounts and device keys.** User login, multi-tenant data, and mandates signed on the user's device (passkeys) instead of the server.
+- **UPI for real.** A UPI provider in test mode: pay by UPI app or QR code, webhooks and refunds, then UPI AutoPay so in-limit purchases need no step each time.
+- **Accounts and device keys.** Phone sign-in, per-user data, and mandates signed on the user's device (passkeys) instead of the server.
 - **Richer mandates.** Velocity limits (so many purchases a day), per-merchant and per-category caps, allowed hours, a merchant allowlist, multi-item carts.
 - **Refunds.** A refunded state everywhere, with the amount returned to the budget if the mandate allows it.
-- **More rails.** The gateway is rail-agnostic. A UPI adapter could map mandates onto UPI Circle delegation and Reserve Pay blocks.
+- **More rails.** Stripe for cards and Apple Pay, and PayPal live.
 - **Standard credentials.** Emit mandates as W3C Verifiable Credentials compatible with AP2.
 - **Policy as code.** Move rules to Cedar, with versioned policies and the same property tests.
 - **Spend anomaly scoring** that feeds the step-up decision.
