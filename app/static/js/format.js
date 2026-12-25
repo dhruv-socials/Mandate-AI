@@ -1,7 +1,18 @@
 // Money, dates and text.
 
+import { state } from "./core.js";
+
 // ------------------------------------------------------------------ formatting
-export const money = (v, cur = "USD") => new Intl.NumberFormat("en-US", { style: "currency", currency: cur }).format(Number(v || 0));
+// In the deployment's currency unless told otherwise; rupees are grouped the Indian way (₹1,23,456.00).
+export const money = (v, cur) => {
+  const c = cur || state.config?.currency || "USD";
+  return new Intl.NumberFormat(c === "INR" ? "en-IN" : "en-US", { style: "currency", currency: c }).format(Number(v || 0));
+};
+// What people call a payment rail ("upi" -> "UPI"), as the server names it.
+export const railLabel = (name) =>
+  (state.config?.rails || []).find((r) => r.name === name)?.label || { upi: "UPI", paypal: "PayPal" }[name] || "your payment app";
+// The rail new mandates sign on this server.
+export const defaultRail = () => state.config?.default_rail || "paypal";
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const shortId = (s, head = 12, tail = 6) => (s && s.length > head + tail + 1 ? `${s.slice(0, head)}…${s.slice(-tail)}` : s || "");
 export const titleCase = (s) => String(s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());

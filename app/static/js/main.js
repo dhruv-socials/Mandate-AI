@@ -2,7 +2,7 @@
 
 import { $, $$, REDUCED, state } from "./core.js";
 import { VIEWS, icon } from "./icons.js";
-import { esc } from "./format.js";
+import { esc, railLabel } from "./format.js";
 import { api, syncToastHold, toast, toastHold } from "./api.js";
 import { canSpend, currentMandate, mandates, pendingOrders } from "./data.js";
 import { cardHTML } from "./card.js";
@@ -56,7 +56,7 @@ export function route() {
   const [title, sub] = VIEWS[v];
   $("#page-title").textContent = title;
   $("#page-sub").textContent = sub;
-  document.title = `${title} · Mandate`;
+  document.title = `${title} · ${state.config?.store?.name || "Mandate"} · Mandate`;
   renderNav();
   renderAvatar();
   renderView();
@@ -99,7 +99,7 @@ export function applyState(data) {
   else if (!(state.view === "security" && state.attackRun && !state.attackRun.done)) renderView();
 }
 
-// Things happen without a click here: the agent buys from another client, PayPal confirms, an
+// Things happen without a click here: the agent buys from another client, the provider confirms, an
 // approval expires. While the tab is visible the state is fetched every 20 seconds, and on
 // return to the tab. Nothing is redrawn if nothing changed, or while someone is typing or the
 // agent or the attack test is running.
@@ -118,9 +118,9 @@ export async function poll() {
     }
     if (state.offline) { state.offline = false; toast("Connected again."); }
     if (JSON.stringify(data) === state.dataSig) return;
-    const before = new Set(pendingOrders().map((o) => o.paypal_order_id));
+    const before = new Set(pendingOrders().map((o) => o.order_id));
     applyState(data);
-    const fresh = pendingOrders().filter((o) => !before.has(o.paypal_order_id));
+    const fresh = pendingOrders().filter((o) => !before.has(o.order_id));
     if (fresh.length) toast(fresh.length === 1 ? `${fresh[0].product} is waiting for your approval.` : `${fresh.length} purchases are waiting for your approval.`);
   } finally {
     state.polling = false;
@@ -129,18 +129,21 @@ export async function poll() {
 
 export function handleReturn() {
   const p = new URLSearchParams(location.search);
-  const status = p.get("paypal");
+  // PayPal sends people back with ?paypal=<status>, every other rail with ?payment=<status>
+  const status = p.get("payment") || p.get("paypal");
   if (!status) return;
+  const order = (state.data?.orders || []).find((o) => o.order_id === p.get("order"));
+  const via = railLabel(order?.rail || (p.get("paypal") ? "paypal" : null));
   const msg = {
-    captured: ["Payment approved and captured on PayPal.", true],
-    processing: ["Payment approved. PayPal is completing it now.", true],
-    cancelled: ["You declined on PayPal. Nothing was charged.", true],
+    captured: [`Payment approved and paid with ${via}.`, true],
+    processing: [`Payment approved. ${via} is completing it now.`, true],
+    cancelled: [`You declined in ${via}. Nothing was charged.`, true],
     denied: ["That order can no longer be paid.", false],
-    error: ["PayPal returned an error. See the payment details.", false],
-    unknown: ["That PayPal order wasn't found.", false],
-  }[status] || [`PayPal: ${status}`, false];
+    error: [`${via} returned an error. See the payment details.`, false],
+    unknown: ["That payment wasn't found.", false],
+  }[status] || [`${via}: ${status}`, false];
   toast(...msg);
-  history.replaceState(null, "", "/" + (location.hash || "#/home"));
+  history.replaceState(null, "", location.pathname + (location.hash || "#/home"));
 }
 
 // ------------------------------------------------------------------ events

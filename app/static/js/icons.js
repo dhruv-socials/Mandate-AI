@@ -46,7 +46,7 @@ export const NAV = [
 export const VIEWS = {
   home: ["Home", "Your agent's spending at a glance"],
   agent: ["Shopping agent", "Ask it to buy something. Your mandate decides what goes through."],
-  approvals: ["Approvals", "Purchases waiting for you on PayPal"],
+  approvals: ["Approvals", "Purchases waiting for your approval"],
   activity: ["Activity", "Every purchase and every blocked attempt"],
   mandates: ["Mandates", "The signed limits your agent shops within"],
   security: ["Security", "Attack the gateway and inspect the audit log"],

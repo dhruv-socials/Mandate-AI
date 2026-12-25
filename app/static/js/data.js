@@ -49,7 +49,7 @@ export const ORDER_STATUS = {
   failed: ["Failed", "st-stop"],
   reserved: ["Processing", "st-muted"],
   capturing: ["Paying", "st-wait"],
-  outcome_unknown: ["Checking with PayPal", "st-wait"],
+  outcome_unknown: ["Checking the payment", "st-wait"],
   expired: ["Expired", "st-muted"],
 };
 
@@ -62,7 +62,7 @@ export function rowHTML(it) {
       <div class="row-end"><span class="row-amount is-blocked">${it.amount ? money(it.amount) : "—"}</span><span class="status st-stop">Blocked</span></div></button>`;
   }
   const [label, cls] = ORDER_STATUS[it.status] || [titleCase(it.status), "st-muted"];
-  return `<button class="row" data-open-order="${esc(it.paypal_order_id)}">${art(it.product_id)}
+  return `<button class="row" data-open-order="${esc(it.order_id)}">${art(it.product_id)}
     <div class="row-main"><p class="row-title">${esc(it.product)}${it.quantity > 1 ? ` × ${it.quantity}` : ""}</p><p class="row-sub meta">${meta(esc(merchantOf(it.product_id) || titleCase(it.category)), timeOf(it.ts))}</p></div>
     ${checkMarks(checkStates(it))}
     <div class="row-end"><span class="row-amount">${money(it.amount, it.currency)}</span><span class="status ${cls}">${label}</span></div></button>`;
@@ -79,11 +79,11 @@ export function needHTML(it) {
   const c = constraintsOf(it.mandate_id);
   const why = it.step_up ? `, above your ${money(c?.step_up_above)} threshold` : "";
   return `<div class="need">
-    <div class="need-main"><button class="need-name" data-open-order="${esc(it.paypal_order_id)}">${esc(it.product)}${it.quantity > 1 ? ` × ${it.quantity}` : ""}</button>
+    <div class="need-main"><button class="need-name" data-open-order="${esc(it.order_id)}">${esc(it.product)}${it.quantity > 1 ? ` × ${it.quantity}` : ""}</button>
       <p class="need-sub">${checkMarks(checkStates(it))}<span>${esc(merchantOf(it.product_id) || titleCase(it.category))}${esc(why)}</span></p></div>
     <span class="need-amt">${money(it.amount, it.currency)}</span>
-    <div class="need-actions"><button class="btn btn-ghost btn-sm" data-decline-ask="${esc(it.paypal_order_id)}">Decline</button>
-      <a class="btn btn-paypal btn-sm" href="${esc(it.approve_url)}" data-approve="${esc(it.paypal_order_id)}">Approve</a></div></div>`;
+    <div class="need-actions"><button class="btn btn-ghost btn-sm" data-decline-ask="${esc(it.order_id)}">Decline</button>
+      <a class="btn btn-paypal btn-sm" href="${esc(it.approve_url)}" data-approve="${esc(it.order_id)}">Approve</a></div></div>`;
 }
 
 // The four checks, explained once, with what each has stopped under this mandate.
@@ -102,7 +102,7 @@ export function checksFieldHTML(denials) {
   // Said once: either nothing has been stopped yet, or each check names what it stopped.
   const any = stopped.some(Boolean);
   return `<section class="checks-row" aria-labelledby="checks-title">
-    <div class="checks-lede"><h2 id="checks-title">Four checks before PayPal</h2>
+    <div class="checks-lede"><h2 id="checks-title">Four checks before any payment</h2>
       <p>Every purchase your agent asks for passes these in order. A fooled agent still can't spend outside your mandate.</p>
       ${any ? "" : `<p class="checks-none">Nothing stopped yet.</p>`}
       <a class="btn btn-sm btn-ghost" href="#/security">Run the attack test</a></div>

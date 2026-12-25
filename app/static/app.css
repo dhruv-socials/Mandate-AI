@@ -816,6 +816,15 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
 .seg.is-active { color: var(--ink); }
 .seg-thumb { background: var(--surface); border-radius: var(--pill); box-shadow: var(--shadow-thumb), inset 0 0 0 1px var(--line); }
 .segmented:not([data-ready]) .seg.is-active { background: var(--surface); }
+/* the store switch in the top bar: plain links, the current store raised like a selected segment */
+.store-switch { padding: 2px; }
+.store-switch .seg { display: inline-flex; align-items: center; height: 28px; padding: 0 var(--s-3); font-size: var(--fs-sm); text-decoration: none; }
+.store-switch .seg:hover { color: var(--ink); }
+.store-switch .seg[aria-current] { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+/* below this width the top bar keeps the store switch and drops the mode pill; the footer still says the mode */
+@media (max-width: 1180px) { .topbar-actions .pill { display: none; } }
+/* narrower still, the switch goes too: the footer links to the other store at every width */
+@media (max-width: 940px) { .store-switch { display: none; } }
 
 .chat-body { flex: 1; overflow-y: auto; padding: var(--s-6) var(--s-5) var(--s-2); display: flex; flex-direction: column; gap: var(--s-5); scroll-behavior: smooth; }
 .msg { display: flex; gap: var(--s-3); max-width: 100%; }

@@ -2,7 +2,7 @@
 
 import { $, $$, REDUCED, state } from "./core.js";
 import { I, icon } from "./icons.js";
-import { dateOf, esc, money, timeOf, titleCase } from "./format.js";
+import { dateOf, defaultRail, esc, money, railLabel, timeOf, titleCase } from "./format.js";
 import { api, toast } from "./api.js";
 import { art, merchantOf } from "./art.js";
 import { checkMarks, checkStates, checksHTML } from "./checks.js";
@@ -68,7 +68,7 @@ export async function openOrder(orderId) {
   }
   if (drawerSeq !== mine) return;
   const cart = ev.cart_mandate.payload, item = cart.items[0], intent = ev.intent_mandate.payload, req = ev.agent_request.payload;
-  const order = (state.data.orders || []).find((o) => o.paypal_order_id === orderId);
+  const order = (state.data.orders || []).find((o) => o.order_id === orderId);
   const [label, cls] = ORDER_STATUS[ev.status] || [titleCase(ev.status), "st-muted"];
   const events = [...ev.audit_events].sort((a, b) => a.seq - b.seq).filter((e, i, arr) => arr.findIndex((x) => x.seq === e.seq) === i);
   const sig = (title, text, did, ok = true) => `<li class="sig ${ok ? "" : "is-bad"}">
@@ -81,7 +81,8 @@ export async function openOrder(orderId) {
       <p class="receipt-amount">${money(ev.amount, ev.currency)}</p></div>
     <dl class="kv leaders">
       <div><dt>Merchant</dt><dd>${esc(merchantOf(item.product_id) || item.merchant_id)}</dd></div>
-      <div><dt>PayPal order</dt><dd class="mono">${esc(ev.paypal_order_id)}</dd></div>
+      <div><dt>Paid with</dt><dd>${esc(railLabel(ev.rail || "paypal"))}</dd></div>
+      <div><dt>${esc(railLabel(ev.rail || "paypal"))} order</dt><dd class="mono">${esc(ev.provider_order_id)}</dd></div>
       ${ev.capture_id ? `<div><dt>Capture</dt><dd class="mono">${esc(ev.capture_id)}</dd></div>` : ""}
       <div><dt>Requested</dt><dd>${dateOf(req.issued_at)}, ${timeOf(req.issued_at)}</dd></div>
       <div><dt>Mandate</dt><dd class="mono">${esc(intent.id)}</dd></div>
@@ -90,11 +91,11 @@ export async function openOrder(orderId) {
       ${sig("You signed the mandate", `${money(intent.constraints.total_max)} total, up to ${money(intent.constraints.per_txn_max)} per purchase`, ev.intent_mandate.signed_by)}
       ${sig("Merchant signed the cart", `${item.quantity} × ${esc(item.name)} at ${money(item.unit_price)}`, ev.cart_mandate.signed_by)}
       ${sig("Agent signed the request", `Single-use request sent at ${timeOf(req.issued_at)}`, ev.agent_request.signed_by)}
-      ${sig("Payment id links all three", ev.hash_links.payment_mandate_id_matches ? "The PayPal request id is the hash of your mandate and the merchant's cart" : "The payment id does not match the signed records", "", ev.hash_links.payment_mandate_id_matches)}
+      ${sig("Payment id links all three", ev.hash_links.payment_mandate_id_matches ? "The payment's request id is the hash of your mandate and the merchant's cart" : "The payment id does not match the signed records", "", ev.hash_links.payment_mandate_id_matches)}
     </ol></div>
     <div><p class="block-title">Timeline</p><ol class="tl">${events.map((e) => `<li>${esc(EVENT_NAMES[e.type] || e.type)}<span>${timeOf(e.ts)}</span></li>`).join("")}</ol></div>
     <p class="callout">${ev.audit_chain.valid ? "<b>Audit log verified.</b> This bundle can be checked offline with the public keys above." : "<b>Audit log check failed.</b>"}
-      <br><a class="link" href="/api/evidence/${encodeURIComponent(orderId)}" download="evidence-${esc(orderId)}.json">Download evidence file</a></p>`;
+      <br><a class="link" href="api/evidence/${encodeURIComponent(orderId)}" download="evidence-${esc(orderId)}.json">Download evidence file</a></p>`;
   const foot = (order?.status === "awaiting_approval" && order.approve_url
       ? `<button class="btn btn-ghost" data-decline="${esc(orderId)}">Decline</button><a class="btn btn-paypal" href="${esc(order.approve_url)}" data-approve="${esc(orderId)}">Review and approve</a>`
       : `<button class="btn btn-ghost" data-print>${icon("print")}Print or save as PDF</button><button class="btn btn-ghost" data-close>Close</button>`);
@@ -105,9 +106,9 @@ export async function openOrder(orderId) {
 export const printHead = (kind) => `<div class="print-head"><b>Mandate</b><span>${kind}</span><span>Printed ${dateOf(new Date())}, ${timeOf(new Date())}</span></div>`;
 
 // The last look before money moves: what it is, why you're asked, what the gateway checked and
-// what's left afterwards. PayPal only opens from here.
+// what's left afterwards. The payment app (PayPal, UPI) only opens from here.
 export function openApproval(orderId) {
-  const o = (state.data?.orders || []).find((x) => x.paypal_order_id === orderId);
+  const o = (state.data?.orders || []).find((x) => x.order_id === orderId);
   if (!o || o.status !== "awaiting_approval" || !o.approve_url) return false;
   const m = mandates().find((x) => x.id === o.mandate_id), c = m?.constraints, b = m?.budget;
   const store = merchantOf(o.product_id) || titleCase(o.category);
@@ -127,8 +128,8 @@ export function openApproval(orderId) {
       <div><dt>Asked</dt><dd>${dateOf(o.created_at)}, ${timeOf(o.created_at)}</dd></div>
       <div><dt>Lapses if not approved</dt><dd>${whenOf(expiresAt(o))}</dd></div>
     </dl>
-    <p class="callout">This amount is already held from your budget. PayPal opens next to take the payment; if you decline, the hold is released.</p>`,
-    `<button class="btn btn-ghost" data-decline="${esc(orderId)}">Decline</button><a class="btn btn-paypal" href="${esc(o.approve_url)}">Continue to PayPal</a>`);
+    <p class="callout">This amount is already held from your budget. ${esc(railLabel(o.rail))} opens next to take the payment; if you decline, the hold is released.</p>`,
+    `<button class="btn btn-ghost" data-decline="${esc(orderId)}">Decline</button><a class="btn btn-paypal" href="${esc(o.approve_url)}">Continue to ${esc(railLabel(o.rail))}</a>`);
   return true;
 }
 
@@ -140,7 +141,7 @@ export function openDenial(seq) {
       <div class="receipt-id"><p class="receipt-name">${esc(d.product)}${d.quantity > 1 ? ` × ${d.quantity}` : ""}</p>
       <span class="receipt-checks">${checkMarks(checkStates({ kind: "denial", rules: d.rules }))}<span class="status st-stop">Blocked</span></span></div>
       <p class="receipt-amount is-blocked">${d.amount ? money(d.amount) : "—"}</p></div>
-    <p class="callout"><b>No money moved.</b> This attempt was stopped by your mandate before PayPal was called.</p>
+    <p class="callout"><b>No money moved.</b> This attempt was stopped by your mandate before any payment was made.</p>
     <div><p class="block-title">Why it was blocked</p><ul class="reasons">${plainReasons(d, constraintsOf(d.mandate_id)).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
       ${nextStep(d, mandates().find((x) => x.id === headOf(d.mandate_id)))}</div>
     <div><p class="block-title">Gateway checks</p>${checksHTML({ status: "denied", rules: d.rules }, "is-boxed")}</div>
@@ -172,7 +173,7 @@ export function openNewMandate(m = null) {
         <label class="field">Budget<span class="money-field"><input name="total_max" type="number" min="1" step="0.01" value="${v(c?.total_max, "120")}" required></span></label>
         <label class="field">Budget refills<select name="budget_period">${Object.entries(PERIOD_LABEL).map(([k, l]) => `<option value="${k}" ${k === period ? "selected" : ""}>${l === "One budget" ? "Never: one budget" : l}</option>`).join("")}</select></label>
         <label class="field">Per purchase<span class="money-field"><input name="per_txn_max" type="number" min="1" step="0.01" value="${v(c?.per_txn_max, "60")}" required></span></label>
-        <label class="field">Ask me above<span class="money-field"><input name="step_up_above" type="number" min="0" step="0.01" value="${v(c?.step_up_above, "40")}" required></span><small>You approve these on PayPal</small></label>
+        <label class="field">Ask me above<span class="money-field"><input name="step_up_above" type="number" min="0" step="0.01" value="${v(c?.step_up_above, "40")}" required></span><small>You approve these in ${esc(railLabel(c?.payment_rail || defaultRail()))}</small></label>
         <label class="field">Max per item<input name="max_quantity_per_item" type="number" min="1" max="100" value="${v(c?.max_quantity_per_item, "5")}" required></label>
         <label class="field">Valid for (days)<input name="valid_days" type="number" min="1" max="365" value="${daysLeft}" required>${m ? "<small>From today</small>" : ""}</label>
       </div>
@@ -241,7 +242,7 @@ export async function submitMandate(form) {
 }
 
 export function confirmDecline(orderId) {
-  const o = (state.data?.orders || []).find((x) => x.paypal_order_id === orderId);
+  const o = (state.data?.orders || []).find((x) => x.order_id === orderId);
   if (!o) return;
   openDrawer("Decline this purchase?", `<p><b>${esc(o.product)}${o.quantity > 1 ? ` × ${o.quantity}` : ""}</b>, ${money(o.amount, o.currency)}</p>
     <p class="callout">Nothing has been charged. The amount held for it goes back to your budget, and your agent can ask again later.</p>`,

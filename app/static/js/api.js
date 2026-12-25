@@ -5,8 +5,9 @@ import { I, icon } from "./icons.js";
 import { esc } from "./format.js";
 
 // ------------------------------------------------------------------ api, toast
+// Paths are relative to the store's page (/us/ or /in/), so "/api/state" reaches that store's API.
 export async function api(path, opts = {}) {
-  const res = await fetch(path, {
+  const res = await fetch(path.replace(/^\//, ""), {
     headers: { "Content-Type": "application/json" },
     ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined,

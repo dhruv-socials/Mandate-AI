@@ -1,7 +1,8 @@
 """Browser smoke tests: a real server on a free port, its own data folder, and one browser.
 
-The server runs in mock PayPal mode with no Anthropic key, seeded through the API with one
-mandate, a purchase waiting for approval, one that completed and one the gateway blocked.
+The server runs in mock mode with no Anthropic key. Both its stores are seeded through the API:
+the US store (/us) with one mandate, a purchase waiting for approval, one that completed and one
+the gateway blocked; the Indian store (/in) with one rupee mandate and a purchase waiting.
 
 The browser is, in order: CHROME_PATH, the installed Chrome, or Playwright's own Chromium
 (`playwright install chromium`). With none available the tests skip, unless REQUIRE_BROWSER=1
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -27,29 +29,27 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _seed(base: str) -> None:
+def _seed(base: str, mandate: dict, products: tuple[str, ...]) -> None:
     with httpx.Client(base_url=base, timeout=20) as c:
-        m = c.post("/api/mandates", json={
-            "description": "Kitchen restock for the month", "total_max": "120", "per_txn_max": "60",
-            "step_up_above": "12", "max_quantity_per_item": 3, "valid_days": 30,
-            "allowed_categories": ["groceries", "household"], "budget_period": "once",
-        })
+        m = c.post("/api/mandates", json={"max_quantity_per_item": 3, "valid_days": 30, "budget_period": "once",
+                                         "allowed_categories": ["groceries", "household"], **mandate})
         m.raise_for_status()
         mandate_id = m.json()["mandate_id"]
-        for product_id in ("gro-dal-2kg", "gro-rice-5kg", "gc-visa-500"):  # completes, waits, blocked
+        for product_id in products:
             c.post("/api/purchase", json={"mandate_id": mandate_id, "product_id": product_id, "quantity": 1})
 
 
-@pytest.fixture(scope="session")
-def server(tmp_path_factory) -> Iterator[str]:
+@contextmanager
+def _running_server(data_dir: Path, **env_extra: str) -> Iterator[str]:
     port = _free_port()
-    env = {**os.environ, "DATA_DIR": str(tmp_path_factory.mktemp("data")), "PAYPAL_MODE": "mock",
-           "ANTHROPIC_API_KEY": "", "DEMO_MODE": "1", "CLEANUP_INTERVAL_SECONDS": "0"}
+    base = f"http://127.0.0.1:{port}"
+    # PUBLIC_BASE_URL: the checkout simulators' links must come back to this server
+    env = {**os.environ, "DATA_DIR": str(data_dir), "PAYPAL_MODE": "mock", "ANTHROPIC_API_KEY": "", "DEMO_MODE": "1",
+           "CLEANUP_INTERVAL_SECONDS": "0", "PUBLIC_BASE_URL": base, **env_extra}
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
         cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     )
-    base = f"http://127.0.0.1:{port}"
     try:
         for _ in range(100):
             if proc.poll() is not None:
@@ -61,7 +61,6 @@ def server(tmp_path_factory) -> Iterator[str]:
                 time.sleep(0.2)
         else:
             raise RuntimeError("server did not start")
-        _seed(base)
         yield base
     finally:
         proc.terminate()
@@ -69,6 +68,29 @@ def server(tmp_path_factory) -> Iterator[str]:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+@pytest.fixture(scope="session")
+def site(tmp_path_factory) -> Iterator[str]:
+    """One server with both stores seeded."""
+    with _running_server(tmp_path_factory.mktemp("data")) as base:
+        # The US store, paid with PayPal: one paid-or-waiting, one waiting and one blocked purchase
+        _seed(f"{base}/us", {"description": "Kitchen restock for the month", "total_max": "120", "per_txn_max": "60",
+                             "step_up_above": "12"}, ("gro-dal-2kg", "gro-rice-5kg", "gc-visa-500"))
+        # The Indian store: rupees, the Indian catalogue, paid with UPI. One purchase waiting
+        _seed(f"{base}/in", {"description": "Kirana for the month", "total_max": "12000", "per_txn_max": "6000",
+                             "step_up_above": "1200"}, ("gro-rice-5kg",))
+        yield base
+
+
+@pytest.fixture(scope="session")
+def server(site) -> str:
+    return f"{site}/us"
+
+
+@pytest.fixture(scope="session")
+def rupee_server(site) -> str:
+    return f"{site}/in"
 
 
 def _launch(pw):
@@ -135,15 +157,28 @@ class App:
           return a.tagName + (d ? `[${d}]` : a.name ? `[name=${a.name}]` : ''); }""")
 
 
-@pytest.fixture
-def app(browser, server):
+def _app_factory(browser, base: str):
     opened: list[App] = []
 
     def make(width: int = 1440, height: int = 900, theme: str = "light") -> App:
-        a = App(browser, server, width, height, theme)
+        a = App(browser, base, width, height, theme)
         opened.append(a)
         return a
 
+    return make, opened
+
+
+@pytest.fixture
+def app(browser, server):
+    make, opened = _app_factory(browser, server)
+    yield make
+    for a in opened:
+        a.context.close()
+
+
+@pytest.fixture
+def rupee_app(browser, rupee_server):
+    make, opened = _app_factory(browser, rupee_server)
     yield make
     for a in opened:
         a.context.close()

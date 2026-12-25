@@ -33,7 +33,7 @@ export function renderAgentChrome() {
         <div><dt>Allowed</dt><dd>${esc((c.allowed_categories.length ? c.allowed_categories : ["Any"]).map(titleCase).join(", "))}</dd></div>
       </dl></section>
     <section class="panel-vault rail-how"><h2>How the agent is kept honest</h2>
-      <p>The agent holds no payment details. It can only send signed purchase requests, and your mandate decides each one before PayPal is called.</p>
+      <p>The agent holds no payment details. It can only send signed purchase requests, and your mandate decides each one before any money moves.</p>
       <a class="btn btn-ghost btn-sm" href="#/security">See the attack test</a></section>`;
   animateFigures(rail);
 }
@@ -69,7 +69,7 @@ export function renderWelcome() {
   }
   const c = m.constraints;
   body.innerHTML = `<div class="welcome"><span class="agent-avatar">${icon("agent")}</span><h2>What should I buy?</h2>
-    <p>I can spend ${money(m.budget.remaining)} more, nothing over ${money(c.per_txn_max)} at once. Anything above ${money(c.step_up_above)} comes to you for approval on PayPal.</p>
+    <p>I can spend ${money(m.budget.remaining)} more, nothing over ${money(c.per_txn_max)} at once. Anything above ${money(c.step_up_above)} comes to you for approval in your payment app.</p>
     ${state.config.agent_ready ? "" : `<p class="welcome-note">Live model is off on this server, so the suggestions below run scripted demos. Every purchase still goes through the real gateway.</p>`}</div>`;
 }
 

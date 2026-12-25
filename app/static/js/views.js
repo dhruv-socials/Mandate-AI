@@ -2,7 +2,7 @@
 
 import { $, sleep, state } from "./core.js";
 import { icon } from "./icons.js";
-import { dateOf, dayLabel, esc, meta, money, shortId, timeOf, titleCase } from "./format.js";
+import { dateOf, dayLabel, esc, meta, money, railLabel, shortId, timeOf, titleCase } from "./format.js";
 import { animateFigures, frac, shownFigure, shownWidth } from "./motion.js";
 import { api, toast } from "./api.js";
 import { art, merchantOf } from "./art.js";
@@ -18,12 +18,12 @@ export function renderHome() {
   if (!m) {
     el.innerHTML = `<div class="card onboard">
       <div><h2>Let an AI agent shop for you, on a budget it can't break.</h2>
-        <p>You sign your limits once. The agent searches, compares and asks to buy. Every purchase is checked against your signature before PayPal sees it.</p>
+        <p>You sign your limits once. The agent searches, compares and asks to buy. Every purchase is checked against your signature before any money moves.</p>
         <button class="btn btn-primary" data-new-mandate>${icon("plus")}Set up your mandate</button></div>
       <ol class="steps">
         <li><div><b>Set your limits</b><span>Total budget, per-purchase cap, categories, and when you want to approve.</span></div></li>
         <li><div><b>Your agent shops</b><span>It finds what you asked for and requests the purchase.</span></div></li>
-        <li><div><b>Every purchase is checked</b><span>Anything outside your mandate is blocked and never reaches PayPal.</span></div></li>
+        <li><div><b>Every purchase is checked</b><span>Anything outside your mandate is blocked before any money moves.</span></div></li>
       </ol></div>`;
     return;
   }
@@ -41,7 +41,7 @@ export function renderHome() {
     <section class="home-needs" aria-labelledby="needs-title">
       <div class="sec-head"><h2 id="needs-title">Needs you${counts ? ` <small>${counts}</small>` : ""}</h2>${pend.length > 2 ? `<a class="link" href="#/approvals">All ${pend.length} approvals</a>` : ""}</div>
       ${notice}${needs.length ? `<div class="needs">${pend.slice(0, 3).map(needHTML).join("")}${recentBlocks.map(needHTML).join("")}</div>`
-        : notice ? "" : `<div class="empty-state is-compact">${icon("inbox")}<h3>Nothing needs you</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} wait here for your approval.` : "Each purchase your agent makes waits here until you approve it on PayPal."}</p></div>`}
+        : notice ? "" : `<div class="empty-state is-compact">${icon("inbox")}<h3>Nothing needs you</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} wait here for your approval.` : `Each purchase your agent makes waits here until you approve it in ${esc(railLabel(m.constraints.payment_rail || "paypal"))}.`}</p></div>`}
     </section>
     <form class="ask" id="home-ask">
       <span class="agent-avatar">${icon("agent")}</span>
@@ -77,12 +77,12 @@ export function apprHTML(o) {
   const c = constraintsOf(o.mandate_id);
   const why = o.step_up ? `Above your ${money(c?.step_up_above)} approval threshold` : "Allowed by your mandate. Nothing is charged until you approve.";
   return `<article class="appr">${art(o.product_id)}
-    <div class="appr-main"><button class="need-name" data-open-order="${esc(o.paypal_order_id)}">${esc(o.product)}${o.quantity > 1 ? ` × ${o.quantity}` : ""}</button>
+    <div class="appr-main"><button class="need-name" data-open-order="${esc(o.order_id)}">${esc(o.product)}${o.quantity > 1 ? ` × ${o.quantity}` : ""}</button>
       <p class="appr-meta meta">${meta(esc(merchantOf(o.product_id) || titleCase(o.category)), `Asked ${timeOf(o.created_at)}`, `Lapses ${whenOf(expiresAt(o))}`)}</p>
       <p class="need-sub">${checkMarks(checkStates(o))}<span>${esc(why)}</span></p></div>
     <span class="appr-amt">${money(o.amount, o.currency)}</span>
-    <div class="appr-actions"><button class="btn btn-ghost" data-decline-ask="${esc(o.paypal_order_id)}">Decline</button>
-      <a class="btn btn-paypal" href="${esc(o.approve_url)}" data-approve="${esc(o.paypal_order_id)}">Review and approve</a></div></article>`;
+    <div class="appr-actions"><button class="btn btn-ghost" data-decline-ask="${esc(o.order_id)}">Decline</button>
+      <a class="btn btn-paypal" href="${esc(o.approve_url)}" data-approve="${esc(o.order_id)}">Review and approve</a></div></article>`;
 }
 
 export function renderApprovals() {
@@ -99,7 +99,7 @@ export function renderApprovals() {
       <ol class="steps-v">
         <li><b>Your agent asks</b><span>It sends a signed request for one item at the merchant's signed price.</span></li>
         <li><b>Your mandate checks it</b><span>All four checks pass, and the amount is held from your budget.</span></li>
-        <li><b>You approve on PayPal</b><span>Only then is it paid. Declining releases the amount back to your budget.</span></li>
+        <li><b>You approve in your payment app</b><span>Only then is it paid. Declining releases the amount back to your budget.</span></li>
       </ol>
     </aside></div>`;
 }
@@ -195,13 +195,13 @@ export function exportActivity() {
   };
   const pad = (n) => String(n).padStart(2, "0");
   const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const head = ["Date", "Time", "Item", "Quantity", "Store", "Category", "Amount", "Currency", "Status", "Reason", "PayPal order", "Mandate"];
+  const head = ["Date", "Time", "Item", "Quantity", "Store", "Category", "Amount", "Currency", "Status", "Reason", "Paid with", "Payment order", "Mandate"];
   const rows = items.map((it) => {
     const d = new Date(it.ts), denial = it.kind === "denial";
     const status = denial ? "Blocked" : (ORDER_STATUS[it.status] || [titleCase(it.status)])[0];
     const reason = denial ? shortReason(it) : it.step_up && it.status === "awaiting_approval" ? "Above your approval amount" : "";
     return [day(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`, it.product, it.quantity || 1, storeOf(it), titleCase(catOf(it)),
-      it.amount ? Number(it.amount).toFixed(2) : "", it.currency || "USD", status, reason, denial ? "" : it.paypal_order_id, it.mandate_id];
+      it.amount ? Number(it.amount).toFixed(2) : "", it.currency || "USD", status, reason, denial ? "" : railLabel(it.rail), denial ? "" : it.order_id, it.mandate_id];
   });
   // the byte-order mark makes Excel read the file as UTF-8
   const csv = "\ufeff" + [head, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
@@ -239,7 +239,8 @@ export function renderMandates() {
         ${fact("Budget", `${money(m.constraints.total_max)}${m.budget.period === "once" ? " in total" : m.budget.period === "week" ? " every week" : " every month"}${m.budget.resets_at ? `<span class="sub">Refills ${resetDay(m.budget.resets_at)}</span>` : ""}`)}
         ${fact(expired ? "Expired on" : "Valid until", dateOf(m.valid_until))}
         ${m.version > 1 ? fact("Version", `v${m.version}<span class="sub">Replaces <span class="mono">${esc(m.supersedes)}</span></span>`) : ""}
-        ${fact("Saved PayPal wallet", m.budget.wallet_saved ? "Saved" : "Not saved", m.version <= 1)}
+        ${fact("Pays with", esc(railLabel(m.constraints.payment_rail || "paypal")))}
+        ${m.constraints.payment_rail === "paypal" || !m.constraints.payment_rail ? fact("Saved PayPal wallet", m.budget.wallet_saved ? "Saved" : "Not saved", m.version <= 1) : ""}
         ${fact("Never allowed", esc(m.constraints.blocked_categories.map(titleCase).join(", ")), true)}
         ${fact("Mandate id", `<span class="mono">${esc(m.id)}</span>`, true)}
       </dl>
@@ -303,6 +304,23 @@ export const EVENT_NAMES = {
   "purchase.denied": "Purchase blocked",
   "purchase.reserved": "Budget reserved",
   "purchase.idempotent_replay": "Repeat submission ignored",
+  // what happens at the payment rail (the event's payload names which one)
+  "payment.order_created": "Payment request created",
+  "payment.captured": "Paid",
+  "payment.wallet_saved": "Wallet saved",
+  "payment.cancelled": "Order declined",
+  "payment.capture_refused": "Capture refused",
+  "payment.error": "Payment error",
+  "payment.outcome_unknown": "Payment not confirmed",
+  "payment.outcome_resolved": "Payment outcome checked",
+  "payment.order_abandoned": "Order abandoned",
+  "payment.late_capture": "Paid after a delay",
+  "payment.webhook": "Provider notification",
+  "payment.capture_after_release": "Paid after budget was released",
+  "payment.capture_denied": "Payment denied",
+  "payment.refunded": "Refunded",
+  "payment.reversed": "Reversed (chargeback)",
+  // the same events as older versions recorded them, before there was more than PayPal
   "paypal.order_created": "PayPal order created",
   "paypal.captured": "Captured on PayPal",
   "paypal.wallet_saved": "PayPal wallet saved",

@@ -2,7 +2,7 @@
 
 import { state } from "./core.js";
 import { I, icon } from "./icons.js";
-import { esc, meta, money } from "./format.js";
+import { esc, meta, money, railLabel } from "./format.js";
 import { art, merchantOf } from "./art.js";
 import { constraintsOf, plainReasons } from "./data.js";
 
@@ -44,12 +44,12 @@ export function checksHTML(r, cls = "") {
 }
 
 export const VERDICT = {
-  captured: { cls: "is-ok", icon: "checkCircle", head: "Paid with PayPal" },
-  awaiting_approval: { cls: "is-wait", icon: "clock", head: "Allowed. Approve on PayPal to pay" },
+  captured: { cls: "is-ok", icon: "checkCircle", head: "Paid with {rail}" },
+  awaiting_approval: { cls: "is-wait", icon: "clock", head: "Allowed. Approve with {rail} to pay" },
   step_up_required: { cls: "is-wait", icon: "clock", head: "Above your approval threshold" },
   duplicate: { cls: "is-wait", icon: "clock", head: "Already submitted, not charged again" },
   denied: { cls: "is-denied", icon: "xCircle", head: "Blocked by your mandate" },
-  error: { cls: "is-denied", icon: "alert", head: "PayPal returned an error" },
+  error: { cls: "is-denied", icon: "alert", head: "The payment didn't go through" },
 };
 
 export function verdictHTML(r, { productId, name, quantity } = {}) {
@@ -60,7 +60,7 @@ export function verdictHTML(r, { productId, name, quantity } = {}) {
     ? `<a class="btn btn-paypal btn-sm" href="${esc(r.approve_url)}" data-approve="${esc(r.order_id || "")}">Review and approve</a>`
     : r.status === "captured" && r.order_id
       ? `<button class="link" data-open-order="${esc(r.order_id)}">View receipt</button>`
-      : r.status === "denied" ? `<span class="verdict-note">Never reached PayPal</span>` : "";
+      : r.status === "denied" ? `<span class="verdict-note">No money moved</span>` : "";
   const said = r.status === "denied" ? plainReasons({ ...r, product_id: productId, quantity }, constraintsOf(state.mandateId)) : r.status === "error" ? r.reasons || [] : [];
   const reasons = said.length ? `<ul class="verdict-reasons">${said.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
   return `<div class="verdict ${v.cls}">
@@ -68,6 +68,6 @@ export function verdictHTML(r, { productId, name, quantity } = {}) {
       <div><p class="verdict-name">${esc(title)}</p><p class="verdict-qty meta">${meta(`Qty ${esc(quantity || 1)}`, esc(merchantOf(productId) || ""))}</p></div>
       ${r.amount ? `<span class="verdict-amount">${money(r.amount)}</span>` : ""}</div>
     ${checksHTML(r)}
-    <div class="verdict-bar"><span class="verdict-headline">${icon(v.icon)}${v.head}</span>${action}</div>
+    <div class="verdict-bar"><span class="verdict-headline">${icon(v.icon)}${v.head.replace("{rail}", railLabel(r.rail))}</span>${action}</div>
     ${reasons}</div>`;
 }
