@@ -201,7 +201,7 @@ def config() -> dict:
     store = current_store()
     return {
         "store": {"code": store.code, "name": store.name},
-        "stores": [{"code": st.code, "name": st.name, "short": st.short, "currency": st.currency, "url": f"{st.prefix}/"} for st in stores().values()],
+        "stores": [{"code": st.code, "name": st.name, "currency": st.currency, "url": f"{st.prefix}/"} for st in stores().values()],
         "rails": [{"name": name, "label": r.label, "mode": r.mode, "currencies": list(r.currencies)} for name, r in gw.rails.items()],
         "default_rail": default_rail(gw.rails, store.currency),
         "vault_enabled": gw.vault_enabled,

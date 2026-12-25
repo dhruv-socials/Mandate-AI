@@ -69,9 +69,11 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def client(tmp_path, monkeypatch) -> TestClient:
-    """The real FastAPI app on a fresh DATA_DIR, in mock PayPal mode."""
+    """The real FastAPI app on a fresh DATA_DIR, in mock PayPal mode. Paths without a store prefix
+    reach the US demo store (dollars, PayPal), which most API tests drive; /in/... is the Indian store."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PAYPAL_MODE", "mock")
+    monkeypatch.setenv("DEFAULT_STORE", "us")
     import app.config
     import app.container
     import app.main

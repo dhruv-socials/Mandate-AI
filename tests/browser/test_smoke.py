@@ -159,18 +159,12 @@ def test_an_indian_purchase_is_approved_over_upi_and_receipted_in_rupees(rupee_a
     assert a.errors == []
 
 
-def test_the_store_switch_moves_between_two_separate_stores(app):
-    """The top bar names the store you're in; each store has its own currency and its own books."""
-    a = app().open("activity")
-    assert a.page.get_attribute("#store-switch [aria-current]", "href") == "/us/"
-    assert "Prepaid Gift Card, $500" in a.page.inner_text("#v-activity")
-    a.page.click("#store-switch a[href='/in/']")
-    a.page.wait_for_url("**/in/")
-    a.page.wait_for_function("document.documentElement.dataset.app === 'ready'")
-    assert a.page.get_attribute("#store-switch [aria-current]", "href") == "/in/"
-    assert "Indian store" in a.page.title() and "₹" in a.page.inner_text("#v-home")
-    a.go("activity")
-    assert "$500" not in a.page.inner_text("#v-activity")  # the US store's blocked gift card stays in the US store
-    a.page.click("#env-card a[href='/us/']")  # the footer offers the other store too
-    a.page.wait_for_url("**/us/")
-    assert a.errors == []
+def test_each_store_is_its_own_site(app, rupee_app):
+    """The stores are reached by address only: no switch between them, and separate books."""
+    us = app().open("activity")
+    assert "Prepaid Gift Card, $500" in us.page.inner_text("#v-activity")
+    india = rupee_app().open("activity")
+    text = india.page.inner_text("body")
+    assert "$500" not in india.page.inner_text("#v-activity")  # the US store's blocked gift card stays there
+    assert "US store" not in text and india.page.query_selector("a[href='/us/']") is None
+    assert us.errors == [] and india.errors == []

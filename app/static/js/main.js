@@ -56,7 +56,7 @@ export function route() {
   const [title, sub] = VIEWS[v];
   $("#page-title").textContent = title;
   $("#page-sub").textContent = sub;
-  document.title = `${title} · ${state.config?.store?.name || "Mandate"} · Mandate`;
+  document.title = `${title} · Mandate`;
   renderNav();
   renderAvatar();
   renderView();

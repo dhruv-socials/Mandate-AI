@@ -21,7 +21,7 @@ export function renderNav() {
     const b = $(".nav-badge", a);
     if (b) { b.hidden = !count; b.textContent = count || ""; }
   }
-  if (VIEWS[state.view]) document.title = `${count ? `(${count}) ` : ""}${VIEWS[state.view][0]} · ${state.config?.store?.name || "Mandate"} · Mandate`;
+  if (VIEWS[state.view]) document.title = `${count ? `(${count}) ` : ""}${VIEWS[state.view][0]} · Mandate`;
   const bell = $("#bell-count");
   bell.hidden = !count;
   bell.textContent = count;
@@ -57,13 +57,7 @@ export function renderEnv() {
   pill.className = `pill ${live.length ? "is-live" : ""}`;
   pill.innerHTML = `<i></i>${live.length ? esc(testing) : "Offline demo"}`;
   pill.title = live.length ? `Payments go through ${testing}` : "Payments are simulated locally; no money moves";
-  const here = c.store || {};
-  const others = (c.stores || []).filter((st) => st.code !== here.code);
-  const sw = $("#store-switch");
-  sw.hidden = !(c.stores || []).length;
-  sw.innerHTML = (c.stores || []).map((st) => `<a class="seg" href="${esc(st.url)}"${st.code === here.code ? ' aria-current="page"' : ""}>${esc(st.short)}</a>`).join("");
-  $("#env-card").innerHTML = `<p>You're in the <b>${esc(here.name || "store")}</b>, paying in ${esc({ USD: "dollars", INR: "rupees" }[c.currency] || c.currency)}.${others.map((st) => ` <a class="link" href="${esc(st.url)}">Switch to the ${esc(st.name)}</a>.`).join("")}
-    <b>${live.length ? esc(testing) : "Offline demo"}.</b> ${live.length ? "Real test checkout." : "Checkout is simulated; no money moves."}
+  $("#env-card").innerHTML = `<p><b>${live.length ? esc(testing) : "Offline demo"}.</b> ${live.length ? "Real test checkout." : "Checkout is simulated; no money moves."}
     Pays with: ${esc(offered.map((r) => r.label).join(", ") || "nothing for this currency")}. Agent: ${c.agent_ready ? "live model" : "demo runs"}. Saved wallet: ${c.vault_enabled ? "on" : "off"}.</p>
     <p>Every purchase is checked against your signed mandate before any money moves.</p>`;
 }

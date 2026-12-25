@@ -6,7 +6,7 @@
 
 You sign a spending mandate once: how much, on what, until when, and the amount above which you want to approve personally. The agent can then search, compare and buy. Every purchase goes through a gateway that checks it against your signed mandate before any payment is made. A prompt-injected agent can still be fooled, but it cannot spend outside the mandate.
 
-Payments go through a payment rail: UPI or PayPal today. One server runs two stores: a US store in dollars and an Indian store in rupees. The project runs fully offline with simulated rails and no keys, or with PayPal against the real PayPal sandbox.
+Payments go through a payment rail: UPI or PayPal today. The product is being built for India first: an Indian store in rupees, paid with UPI. A US demo store in dollars, paid with PayPal, runs beside it. The project runs fully offline with simulated rails and no keys, or with PayPal against the real PayPal sandbox.
 
 ![Mandate: a fooled agent tries to buy a $500 gift card and the gateway blocks it](docs/agent-blocked.png)
 
@@ -126,7 +126,7 @@ cp .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Open <http://localhost:8000>. It opens the US store at `/us/`; the Indian store is at <http://localhost:8000/in/>, and the switch at the top right moves between them.
+The walkthrough below uses the US demo store: open <http://localhost:8000/us/>. The plain address, <http://localhost:8000>, opens the Indian store at `/in/`. The two are separate sites; neither links to the other.
 
 Mock mode needs no accounts. PayPal and UPI are replaced by offline checkout simulators that are clearly labelled and move no money. Without a model key, the **scripted agent** replays fixed tool calls (including falling for an injection) while every purchase still goes through the live gateway.
 
@@ -186,16 +186,16 @@ Under the system's **reduce motion** setting nothing slides, scales or shakes; c
 
 ## Two stores, two payment rails
 
-One server runs two stores side by side:
+One server runs two stores, each reached by its own address:
 
 | Store | Address | Prices | Pays with | Catalogue |
 | --- | --- | --- | --- | --- |
-| **US store** | `/us/` | Dollars | PayPal | [data/catalog.json](data/catalog.json) |
-| **Indian store** | `/in/` | Rupees, with Indian grouping (₹1,23,456.00) | UPI | [data/catalog-in.json](data/catalog-in.json) |
+| **Indian store** (the default) | `/in/` | Rupees, with Indian grouping (₹1,23,456.00) | UPI | [data/catalog-in.json](data/catalog-in.json) |
+| **US demo store** | `/us/` | Dollars | PayPal | [data/catalog.json](data/catalog.json) |
 
 Each store keeps its own books: its own mandates, orders, audit log, signing keys and simulated payment records, in `DATA_DIR` for the US store and `DATA_DIR/in` for the Indian one. A mandate signed in one store can't spend in the other. The Indian catalogue has the same products and the same poisoned pages as the US one, from Indian shops, at 100 times the dollar price.
 
-Every path works under either prefix: `/in/api/state` is the Indian store's state, and its checkout links and return pages stay under `/in`. A path without a prefix, like `/api/state`, means the default store (`DEFAULT_STORE`, the US store unless you change it), and `/` opens it.
+Every path works under either prefix: `/in/api/state` is the Indian store's state, and its checkout links and return pages stay under `/in`. A path without a prefix, like `/api/state`, means the default store (`DEFAULT_STORE`, the Indian store unless you change it), and `/` opens it.
 
 The gateway doesn't know which provider moves the money. Each payment rail (in [app/rails/](app/rails/)) offers the same four calls: create an order, capture it, look it up and check a webhook. Every rail reports the same order states, so the four checks, the budget, the audit log and the clean-up job work the same way on all of them.
 
@@ -208,7 +208,7 @@ The mandate names its rail, and that choice is signed with the rest of the manda
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `DEFAULT_STORE` | `us` | The store that `/` and paths without a prefix use: `us` or `in`. |
+| `DEFAULT_STORE` | `in` | The store that `/` and paths without a prefix use: `in` or `us`. |
 | `PAYMENT_RAILS` | `upi,paypal` | The rails the stores offer, comma-separated. A new mandate uses the first one that can charge its store's currency. |
 | `UPI_MODE` | `mock` | Only `mock` so far. A real UPI provider in test mode comes next. |
 | `PAYPAL_MODE` | `mock` | `mock` or `sandbox` (see below). |
@@ -288,7 +288,7 @@ Example client config for stdio:
 }
 ```
 
-The MCP server signs purchases with the built-in agent's key, so it runs only in demo mode (the default). It shares the web app's database and keys: give it the same `DATA_DIR` and `MANDATE_KEK` as the web app (in the client config's `env`, if you set them), or it can't open the agent's key. It shops in the default store; set `MANDATE_STORE=in` for a mandate signed in the Indian store.
+The MCP server signs purchases with the built-in agent's key, so it runs only in demo mode (the default). It shares the web app's database and keys: give it the same `DATA_DIR` and `MANDATE_KEK` as the web app (in the client config's `env`, if you set them), or it can't open the agent's key. It shops in the default store (the Indian one); set `MANDATE_STORE=us` for a mandate signed in the US demo store.
 
 The design point: a payment toolkit gives an agent the ability to pay. Putting Mandate AI in front of it gives the agent limits it cannot override.
 
@@ -389,7 +389,7 @@ python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs 
 
 The policy tests include a Hypothesis property test: across hundreds of random purchase sequences, approved spend never exceeds the per-purchase cap, the quantity limit or the total budget.
 
-The browser tests start the app on a free port with its own data folder, in mock mode with no model key, and drive it with Playwright: every page in light and dark mode on a desktop and a phone with no console errors, keyboard focus after navigating, filtering and closing a drawer, the mandate form's inline errors, Decline asking first, blocked attempts explained in plain words, an expired mandate, the top bar and the phone composer fitting, the mandate card keeping its light look in dark mode, a rupee purchase approved over UPI with its receipt, and the store switch moving between two stores that keep separate books. They use `CHROME_PATH`, the installed Chrome, or Playwright's Chromium (`python -m playwright install chromium`), and skip when there is no browser. A plain `pytest` leaves them out.
+The browser tests start the app on a free port with its own data folder, in mock mode with no model key, and drive it with Playwright: every page in light and dark mode on a desktop and a phone with no console errors, keyboard focus after navigating, filtering and closing a drawer, the mandate form's inline errors, Decline asking first, blocked attempts explained in plain words, an expired mandate, the top bar and the phone composer fitting, the mandate card keeping its light look in dark mode, a rupee purchase approved over UPI with its receipt, and the two stores keeping separate books. They use `CHROME_PATH`, the installed Chrome, or Playwright's Chromium (`python -m playwright install chromium`), and skip when there is no browser. A plain `pytest` leaves them out.
 
 CI installs from the lock files, then runs ruff, mypy, the tests and the attack suite on Python 3.11 and 3.12 for every push and pull request, and fails if any attack gets through. The red-team report is attached to each run. A second job runs the browser tests in Chromium.
 

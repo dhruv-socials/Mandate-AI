@@ -1,4 +1,4 @@
-"""The stores one server runs: the US store at /us and the Indian store at /in.
+"""The stores one server runs: the Indian store at /in and the US demo store at /us.
 
 Each store has its own currency, catalogue and data folder (its own mandates, orders, audit
 log, keys and simulated payment records), and its own gateway (container.get_gateway). A
@@ -20,7 +20,6 @@ _DATA = Path(__file__).resolve().parent.parent / "data"
 class Store:
     code: str          # the path prefix without its slash: "us", "in"
     name: str          # "US store"
-    short: str         # "US", for the store switch
     currency: str      # every mandate signed in this store is in this currency
     catalog_path: Path
     subdir: str        # data folder under DATA_DIR; "" = DATA_DIR itself
@@ -35,14 +34,14 @@ def stores() -> dict[str, Store]:
     s = config.settings
     return {
         # The US store keeps DATA_DIR itself, so data from before stores existed stays in it.
-        "us": Store("us", "US store", "US", "USD", s.catalog_path, ""),
-        "in": Store("in", "Indian store", "India", "INR", _DATA / "catalog-in.json", "in"),
+        "us": Store("us", "US store", "USD", s.catalog_path, ""),
+        "in": Store("in", "Indian store", "INR", _DATA / "catalog-in.json", "in"),
     }
 
 
 def default_store() -> Store:
     all_stores = stores()
-    return all_stores.get(config.settings.default_store) or all_stores["us"]
+    return all_stores.get(config.settings.default_store) or all_stores["in"]
 
 
 def by_currency(currency: str) -> Store | None:

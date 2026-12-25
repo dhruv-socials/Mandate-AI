@@ -35,9 +35,9 @@ class Settings:
     # for the sandbox app. Off by default: every order then goes through PayPal approval.
     vault_enabled: bool = _bool("VAULT_ENABLED", False)
     public_base_url: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
-    # The server runs two stores (app/stores.py): the US store at /us and the Indian store at /in.
-    # This one answers paths without a prefix, and / opens it.
-    default_store: str = os.getenv("DEFAULT_STORE", "us").strip().lower()
+    # The server runs two stores (app/stores.py): the Indian store at /in, the product being
+    # built, and the US demo at /us. This one answers paths without a prefix, and / opens it.
+    default_store: str = os.getenv("DEFAULT_STORE", "in").strip().lower()
     # Payment rails this server offers, in order of preference. A new mandate signs one of
     # them: the first that can charge the store's currency, unless the person picks another.
     payment_rails: tuple[str, ...] = tuple(r.strip().lower() for r in os.getenv("PAYMENT_RAILS", "upi,paypal").split(",") if r.strip())

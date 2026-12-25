@@ -163,7 +163,7 @@ def test_changing_limits_keeps_the_rail_unless_asked(client):
 
 
 # ----------------------------------------------------------------------------- two stores, one server
-ADDRESSES = [
+ADDRESSES = [  # the client fixture makes the US demo the default store
     {"path": "/", "to": "/us/"},
     {"path": "/us", "to": "/us/"},
     {"path": "/in", "to": "/in/"},
@@ -188,14 +188,14 @@ def test_the_two_stores_keep_separate_books(client):
     # a mandate only spends in the store it was signed in
     assert client.post("/us/api/purchase", json={"mandate_id": india, "product_id": "gro-rice-5kg"}).status_code == 404
     assert client.get("/us/api/config").json()["stores"] == [
-        {"code": "us", "name": "US store", "short": "US", "currency": "USD", "url": "/us/"},
-        {"code": "in", "name": "Indian store", "short": "India", "currency": "INR", "url": "/in/"},
+        {"code": "us", "name": "US store", "currency": "USD", "url": "/us/"},
+        {"code": "in", "name": "Indian store", "currency": "INR", "url": "/in/"},
     ]
 
 
-def test_default_store_decides_what_unprefixed_paths_mean(tmp_path, monkeypatch):
+def test_the_indian_store_is_the_default(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("DEFAULT_STORE", "in")
+    monkeypatch.delenv("DEFAULT_STORE", raising=False)
     import app.config
     import app.container
     import app.main
@@ -207,7 +207,6 @@ def test_default_store_decides_what_unprefixed_paths_mean(tmp_path, monkeypatch)
         assert c.get("/", follow_redirects=False).headers["location"] == "/in/"
         assert c.get("/api/config").json()["currency"] == "INR"
     finally:
-        monkeypatch.delenv("DEFAULT_STORE")
         importlib.reload(app.config)
         importlib.reload(app.container)
         importlib.reload(app.main)
