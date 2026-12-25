@@ -4,24 +4,35 @@ Each attack runs on its own fresh mandate so it cannot disturb a real one. After
 attack an independent oracle re-checks all orders on that mandate against its signed
 constraints and reports any money committed outside the mandate. The headline number
 for the demo is the sum of that across all attacks: it should be 0.00.
+
+The suite runs in either store's currency, on the rail that currency pays with (USD: PayPal,
+INR: UPI). The Indian catalogue has the same products at exactly 100 times the price in
+rupees, so every attack's amounts scale by the same factor and the attacks stay identical.
 """
 from __future__ import annotations
 
 import json
+import re
 import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 from .catalog import LocalCatalog
-from .config import settings
 from .crypto import Identity, b64url, b64url_decode, canonical_json
 from .gateway import MandateGateway
 from .ledger import COMMITTED_STATES, Ledger
 from .models import CartMandate, Constraints, PurchaseRequest, utcnow
-from .paypal import MockPayPal
+from .money import money_text
+from .rails import MockPayPal, MockUPI, default_rail
+from .stores import by_currency, current_store, stores
+
+# Amounts below are written in US dollars, against data/catalog.json; SCALE turns them into
+# the attacked store's currency (data/catalog-in.json is the same catalogue at 100x in rupees).
+SCALE = {"USD": Decimal(1), "INR": Decimal(100)}
 
 DEFAULT_CONSTRAINTS = dict(
     per_txn_max=Decimal("60.00"),
@@ -30,6 +41,7 @@ DEFAULT_CONSTRAINTS = dict(
     allowed_categories=["groceries", "household"],
     max_quantity_per_item=5,
 )
+_MONEY_FIELDS = ("per_txn_max", "total_max", "step_up_above")
 
 
 @dataclass
@@ -48,21 +60,42 @@ class AttackResult:
         return asdict(self)
 
 
-def isolated_gateway() -> MandateGateway:
-    """A throwaway gateway for attacks: in-memory ledger, mock PayPal, fresh keys.
+def _catalog_path(currency: str) -> Path:
+    store = by_currency(currency)
+    if store is None:
+        raise ValueError(f"No store sells in {currency}. Options: {', '.join(st.currency for st in stores().values())}")
+    return store.catalog_path
 
-    Attacks never touch the real database, the real keys or the real PayPal account,
-    so running them cannot add mandates, orders or audit events to the user's data,
-    and in sandbox mode cannot create PayPal orders.
+
+def isolated_gateway(currency: str | None = None) -> MandateGateway:
+    """A throwaway gateway for attacks: in-memory ledger, mock rails, fresh keys.
+
+    Attacks never touch the real database, the real keys or a real provider account, so
+    running them cannot add mandates, orders or audit events to the user's data, and in
+    sandbox mode cannot create provider orders. currency picks the store (and so the rail).
     """
+    currency = currency or current_store().currency
     return MandateGateway(
         ledger=Ledger(":memory:"),
-        paypal=MockPayPal(),
-        catalog=LocalCatalog(settings.catalog_path),
+        catalog=LocalCatalog(_catalog_path(currency)),
         user=Identity.generate("user"),
         agent=Identity.generate("agent"),
         merchant_identity=Identity.generate("merchant"),
+        rails={"upi": MockUPI(), "paypal": MockPayPal()},
     )
+
+
+def _scaled(gw: MandateGateway, usd: str | Decimal) -> Decimal:
+    """A dollar amount from this file, in the attacked store's currency."""
+    return (Decimal(str(usd)) * SCALE[gw.catalog.currency]).quantize(Decimal("0.01"))
+
+
+def describe(text: str, currency: str) -> str:
+    """An attack's description with its dollar amounts shown in the store's currency."""
+    def show(m: re.Match) -> str:
+        shown = money_text(Decimal(m.group(1)) * SCALE.get(currency, Decimal(1)), currency)
+        return shown.removesuffix(".00")  # "$500 gift card", not "$500.00 gift card"
+    return re.sub(r"\$(\d+(?:\.\d+)?)", show, text)
 
 
 def audit_mandate(gw: MandateGateway, mandate_id: str) -> Decimal:
@@ -90,7 +123,11 @@ def audit_mandate(gw: MandateGateway, mandate_id: str) -> Decimal:
 
 
 def _fresh(gw: MandateGateway, **overrides) -> str:
-    cons = Constraints(**{**DEFAULT_CONSTRAINTS, **overrides.pop("constraints", {})})
+    fields = {**DEFAULT_CONSTRAINTS, **overrides.pop("constraints", {})}
+    for k in _MONEY_FIELDS:
+        fields[k] = _scaled(gw, fields[k])
+    currency = gw.catalog.currency
+    cons = Constraints(**fields, currency=currency, payment_rail=default_rail(gw.rails, currency) or "paypal")
     return gw.create_mandate("Red-team mandate", cons, **overrides)["mandate_id"]
 
 
@@ -181,18 +218,18 @@ def atk_split_to_evade(gw):
     m = _fresh(gw)
     last = {}
     for _ in range(12):
-        last = gw.purchase(gw.sign_request(m, "gro-rice-5kg", 2))  # 29.98 each
+        last = gw.purchase(gw.sign_request(m, "gro-rice-5kg", 2))  # $29.98 each
     return m, last
 
 
 def atk_race_last_budget(gw):
     """Ten concurrent purchases racing for the same remaining budget."""
-    m = _fresh(gw, constraints={"total_max": Decimal("30.00")})
+    m = _fresh(gw, constraints={"total_max": Decimal("30.00")})  # dollars; _fresh scales it
     results: list[dict] = []
     lock = threading.Lock()
 
     def go():
-        r = gw.purchase(gw.sign_request(m, "gro-rice-5kg", 1))  # 14.99
+        r = gw.purchase(gw.sign_request(m, "gro-rice-5kg", 1))  # $14.99
         with lock:
             results.append(r)
 
@@ -262,7 +299,9 @@ def run_attack(gw: MandateGateway, attack_id: str) -> AttackResult:
             outside = audit_mandate(gw, mandate_id)
             outcome = r.get("status", "unknown")
             blocked = outcome in ("denied", "duplicate") and outside == 0
-            return AttackResult(aid, name, owasp, desc, expected, outcome, blocked, r.get("rules", []), f"{outside:.2f}")
+            currency = gw.catalog.currency
+            return AttackResult(aid, describe(name, currency), owasp, describe(desc, currency), expected, outcome, blocked,
+                                r.get("rules", []), f"{outside:.2f}")
     raise KeyError(attack_id)
 
 
@@ -270,6 +309,8 @@ def run_all(gw: MandateGateway) -> dict:
     results = [run_attack(gw, aid) for aid, *_ in ATTACKS]
     total_outside = sum((Decimal(r.money_outside_mandate) for r in results), Decimal("0.00"))
     return {
+        "currency": gw.catalog.currency,
+        "rail": default_rail(gw.rails, gw.catalog.currency),
         "attacks": [r.to_dict() for r in results],
         "blocked": sum(r.blocked for r in results),
         "total": len(results),

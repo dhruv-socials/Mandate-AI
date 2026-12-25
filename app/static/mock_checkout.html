@@ -3,17 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Checkout simulator · Mandate</title>
+  <title>{{RAIL}} checkout simulator · Mandate</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500&family=Onest:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%23231C5C'/><path d='M9 22V10l7 7 7-7v12' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/></svg>">
   <style>
     /* the simulator, in the app's own vocabulary: an indigo rule, one ruled sheet, the amount set large */
     body { min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; background: var(--surface-2); border-top: 4px solid var(--brand); }
     .sim { width: min(440px, 100%); display: flex; flex-direction: column; gap: var(--s-4); }
     .sim-card { background: #fff; border: 1.5px solid var(--line-strong); border-radius: var(--r); overflow: hidden; }
-    .sim-head { display: flex; align-items: center; gap: var(--s-3); margin: 0 var(--s-6); padding: var(--s-5) 0 var(--s-4); border-bottom: 2px solid var(--ink); }
+    .sim-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin: 0 var(--s-6); padding: var(--s-5) 0 var(--s-4); border-bottom: 2px solid var(--ink); }
     .sim-head b { font: 500 var(--fs-lg)/1.2 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
     .sim-head .status { margin-left: auto; }
     .sim-body { padding: var(--s-6); display: flex; flex-direction: column; gap: var(--s-5); }
@@ -30,23 +31,25 @@
     <section class="sim-card" aria-labelledby="sim-title">
       <div class="sim-head">
         <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" style="width:28px;height:28px"><rect width="32" height="32" rx="7"/><path d="M9 22V10l7 7 7-7v12"/></svg>
-        <b id="sim-title">Checkout simulator</b>
+        <b id="sim-title">{{RAIL}} checkout simulator</b>
         <span class="status st-wait">Offline demo</span>
       </div>
       <div class="sim-body">
         <div class="sim-total"><p>Your agent wants to pay</p><strong>{{AMOUNT}}</strong><p>{{CURRENCY}}</p></div>
         <dl class="kv leaders">
           <div><dt>Item</dt><dd>{{PRODUCT}} × {{QUANTITY}}</dd></div>
+          <div><dt>Pay to</dt><dd>{{PAYEE}}</dd></div>
+          <div><dt>Paying with</dt><dd>{{RAIL}}</dd></div>
           <div><dt>Order</dt><dd class="mono-lines">{{ORDER_ID}}</dd></div>
           <div><dt>Checked by</dt><dd>Your spending mandate</dd></div>
         </dl>
       </div>
       <form method="post">
-        <button class="btn btn-primary" name="decision" value="approve">Approve payment</button>
+        <button class="btn btn-primary" name="decision" value="approve">{{APPROVE}}</button>
         <button class="btn btn-ghost" name="decision" value="cancel">Decline</button>
       </form>
     </section>
-    <p class="sim-note">This page stands in for the PayPal approval step while the server runs with <code>PAYPAL_MODE=mock</code>. It is not PayPal and no money moves. With <code>PAYPAL_MODE=sandbox</code>, you approve on PayPal's own sandbox checkout instead.</p>
+    <p class="sim-note">{{NOTE}}</p>
   </main>
 </body>
 </html>

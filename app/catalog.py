@@ -28,6 +28,8 @@ class UnknownProduct(Exception):
 class LocalCatalog:
     def __init__(self, path: Path):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
+        # Prices only mean something in the catalogue's own currency (catalog-in.json: INR).
+        self.currency: str = data.get("currency", "USD")
         self.merchants: dict[str, dict] = {m["id"]: m for m in data["merchants"]}
         self.products: dict[str, dict] = {p["id"]: p for p in data["products"]}
 
