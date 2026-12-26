@@ -5,8 +5,9 @@ budget already committed, and returns allow / deny / step_up with the rules that
 """
 from __future__ import annotations
 
+import calendar
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -25,13 +26,40 @@ class Decision:
         return {"outcome": self.outcome, "reasons": self.reasons, "rules": self.rules}
 
 
+def _add_months(dt: datetime, months: int) -> datetime:
+    y, m = divmod(dt.month - 1 + months, 12)
+    year, month = dt.year + y, m + 1
+    return dt.replace(year=year, month=month, day=min(dt.day, calendar.monthrange(year, month)[1]))
+
+
+def budget_window(intent: IntentMandate, now: datetime) -> tuple[datetime | None, datetime | None]:
+    """The budget period `now` falls in: (start, end). (None, None) for a one-off budget.
+
+    Periods are counted from the mandate's valid_from: weekly ones every 7 days, monthly ones
+    on the same day of each month (the 31st falls back to the month's last day).
+    """
+    period = intent.constraints.budget_period
+    start = intent.valid_from
+    if period == "once" or now < start:
+        return None, None
+    if period == "week":
+        n = (now - start) // timedelta(days=7)
+        begin = start + timedelta(days=7 * n)
+        return begin, begin + timedelta(days=7)
+    k = (now.year - start.year) * 12 + now.month - start.month
+    if _add_months(start, k) > now:
+        k -= 1
+    return _add_months(start, k), _add_months(start, k + 1)
+
+
 def evaluate(
     intent: IntentMandate,
     cart: CartMandate,
     committed: Decimal,
     now: datetime,
 ) -> Decision:
-    """committed = amount already captured or reserved under this mandate."""
+    """committed = amount already captured or reserved under this mandate (in the current
+    budget period, for a weekly or monthly budget)."""
     c = intent.constraints
     denies: list[tuple[str, str]] = []
 
@@ -71,14 +99,15 @@ def evaluate(
         deny("budget.per_txn", f"Purchase of {cart.total} exceeds the per-purchase cap of {c.per_txn_max}.")
     remaining = c.total_max - committed
     if cart.total > remaining:
-        deny("budget.total", f"Purchase of {cart.total} exceeds the remaining budget of {max(remaining, Decimal('0.00'))}.")
+        per = {"week": " for this week", "month": " for this month"}.get(c.budget_period, "")
+        deny("budget.total", f"Purchase of {cart.total} exceeds the remaining budget of {max(remaining, Decimal('0.00'))}{per}.")
 
     if denies:
         return Decision("deny", [r for _, r in denies], [rule for rule, _ in denies])
     if cart.total > c.step_up_above:
         return Decision(
             "step_up",
-            [f"Purchase of {cart.total} is above the step-up threshold of {c.step_up_above}; the user must approve on PayPal."],
+            [f"Purchase of {cart.total} is above the step-up threshold of {c.step_up_above}; the user must approve the payment."],
             ["budget.step_up"],
         )
     return Decision("allow", ["Within every mandate constraint."], ["all_passed"])

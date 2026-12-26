@@ -1,0 +1,30 @@
+# Tool settings only: the app is run from the repo (see README), not installed as a package.
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["var", "data", "design-handoff"]
+
+[tool.ruff.lint]
+# errors, pyflakes, import order, modern syntax, likely bugs, simplifications
+select = ["E", "W", "F", "I", "UP", "B", "SIM"]
+ignore = [
+  "E501",   # long lines: the formatter is not enforced, and some tables and messages read better whole
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B011"]  # assert False in tests is intentional
+
+[tool.mypy]
+python_version = "3.11"
+files = ["app", "redteam"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+
+[tool.pytest.ini_options]
+markers = ["browser: drives a real browser against a running server (tests/browser)"]
+# the browser tests are slower and need a browser: run them with `pytest -m browser tests/browser`
+addopts = "-m 'not browser'"

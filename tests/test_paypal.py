@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.models import utcnow
-from app.paypal import MockPayPal, PayPalError
+from app.rails.paypal import MockPayPal, PayPalError
 from tests.conftest import answer, make_cart, refused, sandbox, timeout
 
 # ----------------------------------------------------------------------------- sandbox failures

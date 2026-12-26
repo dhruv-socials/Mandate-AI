@@ -30,7 +30,7 @@ def test_approve_flow_over_http(client):
     r = client.post("/api/purchase", json={"mandate_id": m, "product_id": "gro-rice-5kg", "quantity": 1}).json()
     assert r["status"] == "awaiting_approval"
     page = client.get(f"/mock-paypal/approve/{r['order_id']}")
-    assert page.status_code == 200 and "Checkout simulator" in page.text
+    assert page.status_code == 200 and "PayPal checkout simulator" in page.text
     done = client.post(f"/mock-paypal/approve/{r['order_id']}", data={"decision": "approve"}, follow_redirects=True)
     assert done.status_code == 200
     orders = client.get("/api/state").json()["orders"]
@@ -40,7 +40,8 @@ def test_approve_flow_over_http(client):
 
 
 def test_pending_order_can_be_approved_after_restart(client):
-    import app.container, app.main
+    import app.container
+    import app.main
 
     m = _mandate(client)
     r = client.post("/api/purchase", json={"mandate_id": m, "product_id": "gro-rice-5kg", "quantity": 1}).json()
@@ -66,14 +67,14 @@ def test_attacks_never_touch_real_data(client):
 
     m = _mandate(client)
     real = app.container.get_gateway()
-    before = (real.ledger.list_mandates(), real.ledger.list_orders(), real.ledger.verify_chain())
+    before = (real.ledger.list_mandates(real.user_id), real.ledger.list_orders(), real.ledger.verify_chain())
 
     suite = client.post("/api/attacks/run").json()
     one = client.post("/api/attacks/injected_gift_card").json()
 
     assert suite["blocked"] == suite["total"] == 14 and suite["money_outside_mandate"] == "0.00"
     assert one["blocked"]
-    assert (real.ledger.list_mandates(), real.ledger.list_orders(), real.ledger.verify_chain()) == before
+    assert (real.ledger.list_mandates(real.user_id), real.ledger.list_orders(), real.ledger.verify_chain()) == before
     assert [x["id"] for x in client.get("/api/state").json()["mandates"]] == [m]
 
 

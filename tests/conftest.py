@@ -1,3 +1,10 @@
+import os
+
+# Tests never reach a real payment provider, whatever a developer's .env says: these win over
+# .env, which app.config loads without overriding variables that are already set.
+os.environ.update({"PAYPAL_MODE": "mock", "UPI_MODE": "mock", "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": "",
+                   "RAZORPAY_WEBHOOK_SECRET": "", "ANTHROPIC_API_KEY": ""})
+
 import importlib
 from decimal import Decimal
 from pathlib import Path
@@ -13,9 +20,17 @@ from app.crypto import Identity
 from app.gateway import MandateGateway
 from app.ledger import Ledger
 from app.models import CartItem, CartMandate, Constraints, utcnow
-from app.paypal import MockPayPal, SandboxPayPal
+from app.rails.paypal import MockPayPal, SandboxPayPal
 
 CATALOG = Path(__file__).resolve().parent.parent / "data" / "catalog.json"
+
+
+class PayPalDouble:
+    """Base for test stand-ins that replace the PayPal rail (gw.paypal = ...): its identity."""
+    name = "paypal"
+    label = "PayPal"
+    mode = "mock"
+    currencies = ("USD",)
 
 
 def make_gateway(vault_enabled: bool = False) -> MandateGateway:
@@ -61,10 +76,14 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def client(tmp_path, monkeypatch) -> TestClient:
-    """The real FastAPI app on a fresh DATA_DIR, in mock PayPal mode."""
+    """The real FastAPI app on a fresh DATA_DIR, in mock PayPal mode. Paths without a store prefix
+    reach the US demo store (dollars, PayPal), which most API tests drive; /in/... is the Indian store."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PAYPAL_MODE", "mock")
-    import app.config, app.container, app.main
+    monkeypatch.setenv("DEFAULT_STORE", "us")
+    import app.config
+    import app.container
+    import app.main
     importlib.reload(app.config)
     importlib.reload(app.container)
     importlib.reload(app.main)

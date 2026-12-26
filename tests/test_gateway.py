@@ -7,10 +7,21 @@ import httpx
 import pytest
 
 from app import attacks
+from app.crypto import Identity, SignatureError
 from app.gateway import CAPTURE_IN_FLIGHT
-from app.models import Constraints
-from tests.conftest import (ORDER_CAPTURED, ORDER_CREATED, answer, event_types, make_gateway, order_of, refused,
-                            sandbox, timeout, use_saved_wallet)
+from app.models import Constraints, PurchaseRequest, utcnow
+from tests.conftest import (
+    ORDER_CAPTURED,
+    ORDER_CREATED,
+    answer,
+    event_types,
+    make_gateway,
+    order_of,
+    refused,
+    sandbox,
+    timeout,
+    use_saved_wallet,
+)
 
 
 def test_in_limit_purchase_needs_paypal_approval_then_captures(gw, mandate):
@@ -69,6 +80,35 @@ def test_evidence_bundle_links_all_signatures(gw, mandate):
     assert ev["audit_chain"]["valid"]
 
 
+def test_mandate_whose_issuer_is_not_its_signer_is_refused(gw, mandate):
+    """Signed by the user's key but claiming to come from someone else: not a valid mandate."""
+    r = gw.purchase(gw.sign_request(mandate, "gro-coffee-500g", 1))
+    claims = gw.load_intent(mandate)[0].model_dump(mode="json")
+    forged = gw.user.sign({**claims, "issuer": Identity.generate("someone-else").did})
+    gw.ledger._conn.execute("UPDATE mandates SET jws = ? WHERE id = ?", (forged, mandate))
+
+    denied = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
+    assert denied["status"] == "denied" and denied["rules"] == ["mandate.signature"]
+    with pytest.raises(SignatureError, match="issuer"):
+        gw.evidence(r["order_id"])
+
+
+def test_nonces_are_scoped_to_the_agent(gw, constraints):
+    """Two agents may pick the same nonce; one agent can't reuse its own."""
+    other = Identity.generate("agent-2")
+    mine = gw.create_mandate("Mine", constraints)["mandate_id"]
+    theirs = gw.create_mandate("Theirs", constraints, agent_did=other.did)["mandate_id"]
+
+    def request(agent, mandate_id, product_id):
+        req = PurchaseRequest(mandate_id=mandate_id, product_id=product_id, quantity=1, nonce="same-nonce", issued_at=utcnow())
+        return agent.sign(req.model_dump(mode="json"))
+
+    assert gw.purchase(request(gw.agent, mine, "gro-rice-5kg"))["status"] == "awaiting_approval"
+    assert gw.purchase(request(other, theirs, "gro-rice-5kg"))["status"] == "awaiting_approval"
+    replay = gw.purchase(request(gw.agent, mine, "gro-coffee-500g"))
+    assert replay["status"] == "denied" and replay["rules"] == ["request.replay"]
+
+
 def test_audit_chain_detects_tampering(gw, mandate):
     gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
     assert gw.ledger.verify_chain()["valid"]
@@ -93,10 +133,10 @@ def test_full_attack_suite_moves_no_money():
 # reliable answer may have been charged, so it is held.
 #        saved wallet, PayPal does   -> rule, order status, committed
 BUDGET_ON_FAILURE = {
-    "unreachable": (False, refused, "paypal.error", "failed", "0.00"),
-    "times out": (False, timeout, "paypal.error", "failed", "0.00"),
-    "saved wallet, refused": (True, answer(422, json={"name": "UNPROCESSABLE_ENTITY"}), "paypal.error", "failed", "0.00"),
-    "saved wallet, times out": (True, timeout, "paypal.outcome_unknown", "outcome_unknown", "14.99"),
+    "unreachable": (False, refused, "payment.error", "failed", "0.00"),
+    "times out": (False, timeout, "payment.error", "failed", "0.00"),
+    "saved wallet, refused": (True, answer(422, json={"name": "UNPROCESSABLE_ENTITY"}), "payment.error", "failed", "0.00"),
+    "saved wallet, times out": (True, timeout, "payment.outcome_unknown", "outcome_unknown", "14.99"),
 }
 
 

@@ -13,6 +13,9 @@ except ImportError:  # pragma: no cover
     pass
 
 
+_DATA = Path(__file__).resolve().parent.parent / "data"
+
+
 def _bool(name: str, default: bool) -> bool:
     raw = os.getenv(name)
     if raw is None:
@@ -32,7 +35,20 @@ class Settings:
     # for the sandbox app. Off by default: every order then goes through PayPal approval.
     vault_enabled: bool = _bool("VAULT_ENABLED", False)
     public_base_url: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
-    currency: str = os.getenv("CURRENCY", "USD")
+    # The server runs two stores (app/stores.py): the Indian store at /in, the product being
+    # built, and the US demo at /us. This one answers paths without a prefix, and / opens it.
+    default_store: str = os.getenv("DEFAULT_STORE", "in").strip().lower()
+    # Payment rails this server offers, in order of preference. A new mandate signs one of
+    # them: the first that can charge the store's currency, unless the person picks another.
+    payment_rails: tuple[str, ...] = tuple(r.strip().lower() for r in os.getenv("PAYMENT_RAILS", "upi,paypal").split(",") if r.strip())
+    # "mock": an offline UPI checkout simulator. "test": real UPI checkout through Razorpay test mode.
+    upi_mode: str = os.getenv("UPI_MODE", "mock")
+    # Razorpay test keys (dashboard > Account & Settings > API keys); only rzp_test_ keys are accepted.
+    razorpay_key_id: str = os.getenv("RAZORPAY_KEY_ID", "")
+    razorpay_key_secret: str = os.getenv("RAZORPAY_KEY_SECRET", "")
+    razorpay_base_url: str = os.getenv("RAZORPAY_BASE_URL", "https://api.razorpay.com")
+    # Secret of the webhook registered for {PUBLIC_BASE_URL}/in/upi/webhook. Empty = webhooks rejected.
+    razorpay_webhook_secret: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
     brand_name: str = os.getenv("BRAND_NAME", "Mandate Demo Store")
 
     anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")
@@ -40,12 +56,21 @@ class Settings:
     agent_max_turns: int = int(os.getenv("AGENT_MAX_TURNS", "12"))
     hardened_prompt: bool = _bool("HARDENED_PROMPT", True)
 
+    # Demo mode: everyone using the app is the built-in demo user, whose keys the server
+    # holds. There are no accounts yet, so with it off the user API answers 401.
+    demo_mode: bool = _bool("DEMO_MODE", True)
+
+    # Key-encryption key that seals the server's signing keys in the database (base64 of
+    # 32 random bytes: python -m app.keystore new-kek). Empty: demo mode generates one in
+    # DATA_DIR/keys/kek; without demo mode the app refuses to start.
+    mandate_kek: str = os.getenv("MANDATE_KEK", "")
     data_dir: Path = Path(os.getenv("DATA_DIR", "./var"))
     # How often the background cleanup job runs (app/cleanup_job.py). 0 turns it off.
     cleanup_interval_seconds: float = float(os.getenv("CLEANUP_INTERVAL_SECONDS", "300"))
     # An order not approved on PayPal within this time expires and its budget is released.
     approval_timeout_minutes: float = float(os.getenv("APPROVAL_TIMEOUT_MINUTES", "180"))
-    catalog_path: Path = Path(os.getenv("CATALOG_PATH", str(Path(__file__).resolve().parent.parent / "data" / "catalog.json")))
+    # The US store's catalogue. The Indian store's is data/catalog-in.json.
+    catalog_path: Path = Path(os.getenv("CATALOG_PATH", str(_DATA / "catalog.json")))
 
 
 settings = Settings()
