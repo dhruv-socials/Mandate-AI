@@ -1,6 +1,8 @@
 """HTTP-level checks for the endpoints the web app depends on."""
 import importlib
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -81,3 +83,44 @@ def test_attacks_never_touch_real_data(client):
 def test_server_starts_and_stops_the_cleanup_job(client):
     with client:  # runs the app's startup and shutdown
         assert client.get("/api/state").status_code == 200
+
+
+# ----------------------------------------------------------------------------- hosting on Vercel
+VERCEL_ADDRESSES = {
+    "production": ({"VERCEL_ENV": "production", "VERCEL_PROJECT_PRODUCTION_URL": "shop.example.com",
+                    "VERCEL_URL": "shop-abc123.vercel.app"}, "https://shop.example.com"),
+    "preview": ({"VERCEL_ENV": "preview", "VERCEL_BRANCH_URL": "shop-git-demo.vercel.app",
+                 "VERCEL_URL": "shop-abc123.vercel.app"}, "https://shop-git-demo.vercel.app"),
+    "not on Vercel": ({}, ""),
+}
+
+
+@pytest.mark.parametrize("case", VERCEL_ADDRESSES.values(), ids=VERCEL_ADDRESSES.keys())
+def test_on_vercel_checkout_links_use_the_sites_own_address(monkeypatch, case):
+    env, address = case
+    for name in ("VERCEL_ENV", "VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_BRANCH_URL", "VERCEL_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    from app.config import _vercel_url
+    assert _vercel_url() == address
+
+
+def test_the_root_entry_point_loads_when_imported_by_path():
+    """Vercel loads one file by path under a name of its own; app/main.py alone can't be loaded that way."""
+    from importlib import util
+    spec = util.spec_from_file_location("__host_entry", Path(__file__).resolve().parent.parent / "index.py")
+    assert spec and spec.loader
+    module = util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.app.title
+
+
+def test_pyproject_lists_the_same_dependencies_as_requirements_txt():
+    """Vercel installs from pyproject.toml when it exists; without these the deployed app can't import FastAPI."""
+    import tomllib
+    root = Path(__file__).resolve().parent.parent
+    listed = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    required = [line.strip() for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+                if line.strip() and not line.startswith("#")]
+    assert sorted(listed) == sorted(required)

@@ -23,6 +23,16 @@ def _bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _vercel_url() -> str:
+    """The site's own address on Vercel, when PUBLIC_BASE_URL isn't set: the production
+    domain in production, otherwise the branch's preview address."""
+    if os.getenv("VERCEL_ENV") == "production":
+        host = os.getenv("VERCEL_PROJECT_PRODUCTION_URL", "")
+    else:
+        host = os.getenv("VERCEL_BRANCH_URL") or os.getenv("VERCEL_URL", "")
+    return f"https://{host}" if host else ""
+
+
 @dataclass(frozen=True)
 class Settings:
     paypal_mode: str = os.getenv("PAYPAL_MODE", "mock")  # "mock" or "sandbox"
@@ -34,7 +44,7 @@ class Settings:
     # Saving the buyer's PayPal wallet requires "Save payment methods" to be enabled
     # for the sandbox app. Off by default: every order then goes through PayPal approval.
     vault_enabled: bool = _bool("VAULT_ENABLED", False)
-    public_base_url: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
+    public_base_url: str = (os.getenv("PUBLIC_BASE_URL") or _vercel_url() or "http://localhost:8000").rstrip("/")
     # The server runs two stores (app/stores.py): the Indian store at /in, the product being
     # built, and the US demo at /us. This one answers paths without a prefix, and / opens it.
     default_store: str = os.getenv("DEFAULT_STORE", "in").strip().lower()
