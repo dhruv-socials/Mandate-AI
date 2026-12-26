@@ -323,7 +323,6 @@ def test_a_pem_file_that_cannot_be_renamed_does_not_stop_the_app(tmp_path, caplo
 def start_app(tmp_path, monkeypatch, request=True, **env):
     """Run the real app's start-up (lifespan) on tmp_path with these settings."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("PAYPAL_MODE", "mock")
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     import app.container

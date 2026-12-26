@@ -1,9 +1,7 @@
-"""The stores one server runs: the Indian store at /in and the US demo store at /us.
+"""The store the demo runs: the US demo store, at / and /us.
 
-Each store has its own currency, catalogue and data folder (its own mandates, orders, audit
-log, keys and simulated payment records), and its own gateway (container.get_gateway). A
-request picks its store by its path prefix; the web app strips the prefix and records the
-store in a context variable for the request. Paths without a prefix use DEFAULT_STORE.
+The product's main branch runs more than one store from the same server, each picked by its
+path prefix; the demo keeps the same machinery with a single store. Its data folder is DATA_DIR.
 """
 from __future__ import annotations
 
@@ -18,7 +16,7 @@ _DATA = Path(__file__).resolve().parent.parent / "data"
 
 @dataclass(frozen=True)
 class Store:
-    code: str          # the path prefix without its slash: "us", "in"
+    code: str          # the path prefix without its slash: "us"
     name: str          # "US store"
     currency: str      # every mandate signed in this store is in this currency
     catalog_path: Path
@@ -35,13 +33,12 @@ def stores() -> dict[str, Store]:
     return {
         # The US store keeps DATA_DIR itself, so data from before stores existed stays in it.
         "us": Store("us", "US store", "USD", s.catalog_path, ""),
-        "in": Store("in", "Indian store", "INR", _DATA / "catalog-in.json", "in"),
     }
 
 
 def default_store() -> Store:
     all_stores = stores()
-    return all_stores.get(config.settings.default_store) or all_stores["in"]
+    return all_stores.get(config.settings.default_store) or all_stores["us"]
 
 
 def by_currency(currency: str) -> Store | None:
@@ -67,7 +64,7 @@ def reset_store(token) -> None:
 
 
 def split_path(path: str) -> tuple[str | None, str]:
-    """('in', '/api/state') for '/in/api/state'; (None, path) when it names no store."""
+    """('us', '/api/state') for '/us/api/state'; (None, path) when it names no store."""
     for code in stores():
         if path == f"/{code}" or path.startswith(f"/{code}/"):
             return code, path[len(code) + 1:]

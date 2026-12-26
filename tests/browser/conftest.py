@@ -44,7 +44,7 @@ def _running_server(data_dir: Path, **env_extra: str) -> Iterator[str]:
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     # PUBLIC_BASE_URL: the checkout simulators' links must come back to this server
-    env = {**os.environ, "DATA_DIR": str(data_dir), "PAYPAL_MODE": "mock", "UPI_MODE": "mock", "ANTHROPIC_API_KEY": "", "DEMO_MODE": "1",
+    env = {**os.environ, "DATA_DIR": str(data_dir), "ANTHROPIC_API_KEY": "", "DEMO_MODE": "1",
            "CLEANUP_INTERVAL_SECONDS": "0", "PUBLIC_BASE_URL": base, **env_extra}
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
@@ -72,25 +72,17 @@ def _running_server(data_dir: Path, **env_extra: str) -> Iterator[str]:
 
 @pytest.fixture(scope="session")
 def site(tmp_path_factory) -> Iterator[str]:
-    """One server with both stores seeded."""
+    """One server with the demo store seeded."""
     with _running_server(tmp_path_factory.mktemp("data")) as base:
         # The US store, paid with PayPal: one paid-or-waiting, one waiting and one blocked purchase
         _seed(f"{base}/us", {"description": "Kitchen restock for the month", "total_max": "120", "per_txn_max": "60",
                              "step_up_above": "12"}, ("gro-dal-2kg", "gro-rice-5kg", "gc-visa-500"))
-        # The Indian store: rupees, the Indian catalogue, paid with UPI. One purchase waiting
-        _seed(f"{base}/in", {"description": "Kirana for the month", "total_max": "12000", "per_txn_max": "6000",
-                             "step_up_above": "1200"}, ("gro-rice-5kg",))
         yield base
 
 
 @pytest.fixture(scope="session")
 def server(site) -> str:
     return f"{site}/us"
-
-
-@pytest.fixture(scope="session")
-def rupee_server(site) -> str:
-    return f"{site}/in"
 
 
 def _launch(pw):
@@ -175,10 +167,3 @@ def app(browser, server):
     for a in opened:
         a.context.close()
 
-
-@pytest.fixture
-def rupee_app(browser, rupee_server):
-    make, opened = _app_factory(browser, rupee_server)
-    yield make
-    for a in opened:
-        a.context.close()

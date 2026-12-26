@@ -1,9 +1,8 @@
 import os
 
-# Tests never reach a real payment provider, whatever a developer's .env says: these win over
-# .env, which app.config loads without overriding variables that are already set.
-os.environ.update({"PAYPAL_MODE": "mock", "UPI_MODE": "mock", "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": "",
-                   "RAZORPAY_WEBHOOK_SECRET": "", "ANTHROPIC_API_KEY": ""})
+# Tests never call Claude, whatever a developer's .env says: this wins over .env, which
+# app.config loads without overriding variables that are already set.
+os.environ.update({"ANTHROPIC_API_KEY": ""})
 
 import importlib
 from decimal import Decimal
@@ -76,11 +75,9 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def client(tmp_path, monkeypatch) -> TestClient:
-    """The real FastAPI app on a fresh DATA_DIR, in mock PayPal mode. Paths without a store prefix
-    reach the US demo store (dollars, PayPal), which most API tests drive; /in/... is the Indian store."""
+    """The real FastAPI app on a fresh DATA_DIR, with the offline PayPal simulator.
+    Paths without a store prefix reach the US demo store (dollars, PayPal)."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("PAYPAL_MODE", "mock")
-    monkeypatch.setenv("DEFAULT_STORE", "us")
     import app.config
     import app.container
     import app.main

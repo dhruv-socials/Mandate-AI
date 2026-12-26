@@ -6,7 +6,7 @@ and every purchase still passes the same mandate gateway.
 Run:  MANDATE_ID=im_xxx python -m app.mcp_server            (stdio)
       MANDATE_ID=im_xxx python -m app.mcp_server --http     (streamable HTTP)
 
-The mandate must be in the store named by MANDATE_STORE (us or in; default DEFAULT_STORE).
+The mandate must be in the demo store (the US store).
 """
 from __future__ import annotations
 

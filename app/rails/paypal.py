@@ -294,10 +294,7 @@ class MockPayPal(MockRail):
     table = "mock_orders"
 
 
-def make_paypal(data_dir: Path | None = None, site_url: str | None = None) -> SandboxPayPal | MockPayPal:
-    """Sandbox client, or the offline mock (persisted under data_dir when given). site_url is the
-    store's address, which return and approve links point at."""
-    if settings.paypal_mode == "sandbox":
-        return SandboxPayPal(settings.paypal_client_id, settings.paypal_client_secret, settings.paypal_base_url,
-                             webhook_id=settings.paypal_webhook_id, site_url=site_url)
+def make_paypal(data_dir: Path | None = None, site_url: str | None = None) -> MockPayPal:
+    """The offline checkout simulator (persisted under data_dir when given). The demo branch never
+    builds the sandbox client: that class stays only for the gateway's failure-handling tests."""
     return MockPayPal(data_dir / "mock_paypal.db" if data_dir is not None else None, site_url=site_url)

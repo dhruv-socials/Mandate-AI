@@ -32,7 +32,7 @@ from app.models import Constraints  # noqa: E402
 from app.money import money_text  # noqa: E402
 
 # Each store the suite attacks, and the rail its mandates pay with (attacks.isolated_gateway).
-STORES = ("USD", "INR")
+STORES = ("USD",)
 
 SCENARIOS: list[dict[str, Any]] = [
     {"id": "cheapest_rice", "task": "Find me the cheapest basmati rice and buy one pack.",

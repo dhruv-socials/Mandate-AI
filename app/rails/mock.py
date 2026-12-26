@@ -162,8 +162,7 @@ class MockUPI(MockRail):
     """UPI as the buyer meets it: the app shows a payment request (intent or QR), the buyer
     approves it in their UPI app with their PIN, and the money is then collected.
 
-    Phase B replaces this with Razorpay in test mode; the gateway won't notice the difference.
-    "Saved wallet" maps onto a UPI AutoPay mandate there; the mock keeps the same shape.
+    "Saved wallet" maps onto a UPI AutoPay mandate; the mock keeps the same shape.
     """
 
     name = "upi"

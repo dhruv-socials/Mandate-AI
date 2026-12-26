@@ -25,30 +25,16 @@ def _bool(name: str, default: bool) -> bool:
 
 @dataclass(frozen=True)
 class Settings:
-    paypal_mode: str = os.getenv("PAYPAL_MODE", "mock")  # "mock" or "sandbox"
-    paypal_client_id: str = os.getenv("PAYPAL_CLIENT_ID", "")
-    paypal_client_secret: str = os.getenv("PAYPAL_CLIENT_SECRET", "")
-    paypal_base_url: str = os.getenv("PAYPAL_BASE_URL", "https://api-m.sandbox.paypal.com")
-    # Id of the webhook registered for {PUBLIC_BASE_URL}/paypal/webhook. Empty = webhooks rejected.
-    paypal_webhook_id: str = os.getenv("PAYPAL_WEBHOOK_ID", "")
-    # Saving the buyer's PayPal wallet requires "Save payment methods" to be enabled
-    # for the sandbox app. Off by default: every order then goes through PayPal approval.
+    # The demo branch: every payment goes through the offline checkout simulator, which moves no
+    # money. There are no provider settings, so nothing here can reach a real payment provider.
+    # Saving the buyer's wallet (simulated): later in-limit purchases pay without a step.
     vault_enabled: bool = _bool("VAULT_ENABLED", False)
     public_base_url: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
-    # The server runs two stores (app/stores.py): the Indian store at /in, the product being
-    # built, and the US demo at /us. This one answers paths without a prefix, and / opens it.
-    default_store: str = os.getenv("DEFAULT_STORE", "in").strip().lower()
+    # The demo runs one store, the US demo store (app/stores.py), at / and /us.
+    default_store: str = "us"
     # Payment rails this server offers, in order of preference. A new mandate signs one of
     # them: the first that can charge the store's currency, unless the person picks another.
-    payment_rails: tuple[str, ...] = tuple(r.strip().lower() for r in os.getenv("PAYMENT_RAILS", "upi,paypal").split(",") if r.strip())
-    # "mock": an offline UPI checkout simulator. "test": real UPI checkout through Razorpay test mode.
-    upi_mode: str = os.getenv("UPI_MODE", "mock")
-    # Razorpay test keys (dashboard > Account & Settings > API keys); only rzp_test_ keys are accepted.
-    razorpay_key_id: str = os.getenv("RAZORPAY_KEY_ID", "")
-    razorpay_key_secret: str = os.getenv("RAZORPAY_KEY_SECRET", "")
-    razorpay_base_url: str = os.getenv("RAZORPAY_BASE_URL", "https://api.razorpay.com")
-    # Secret of the webhook registered for {PUBLIC_BASE_URL}/in/upi/webhook. Empty = webhooks rejected.
-    razorpay_webhook_secret: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+    payment_rails: tuple[str, ...] = tuple(r.strip().lower() for r in os.getenv("PAYMENT_RAILS", "paypal").split(",") if r.strip())
     brand_name: str = os.getenv("BRAND_NAME", "Mandate Demo Store")
 
     anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")
@@ -69,7 +55,7 @@ class Settings:
     cleanup_interval_seconds: float = float(os.getenv("CLEANUP_INTERVAL_SECONDS", "300"))
     # An order not approved on PayPal within this time expires and its budget is released.
     approval_timeout_minutes: float = float(os.getenv("APPROVAL_TIMEOUT_MINUTES", "180"))
-    # The US store's catalogue. The Indian store's is data/catalog-in.json.
+    # The demo store's catalogue.
     catalog_path: Path = Path(os.getenv("CATALOG_PATH", str(_DATA / "catalog.json")))
 
 

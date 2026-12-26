@@ -135,36 +135,3 @@ def test_the_card_stays_light_in_dark_mode(app):
     page_ink = a.page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()")
     assert card == ["light", "#141322"]
     assert page_ink.lower() != "#141322"
-
-
-def test_an_indian_purchase_is_approved_over_upi_and_receipted_in_rupees(rupee_app):
-    """Approve a waiting purchase in the Indian store: the sheet, the UPI simulator, the receipt."""
-    a = rupee_app().open("approvals")
-    assert "₹1,499.00" in (a.page.text_content("#v-approvals .appr-amt") or "")
-    a.page.click("#v-approvals [data-approve]")
-    a.page.wait_for_selector("#drawer:not([hidden])")
-    a.page.click("#drawer a.btn-paypal")  # "Continue to UPI"
-    a.page.wait_for_url("**/mock-upi/approve/**")
-    assert "UPI checkout simulator" in a.page.title()
-    assert "₹1,499.00" in a.page.inner_text("main") and "Annapurna Kirana Store" in a.page.inner_text("main")
-    a.page.click("button[value=approve]")
-    a.page.wait_for_function("document.documentElement.dataset.app === 'ready'")
-    a.page.wait_for_selector(".toast", state="attached")
-    assert "paid with UPI" in a.page.inner_text("#toasts")
-    a.go("activity")
-    a.page.click("#v-activity [data-open-order]")
-    a.page.wait_for_selector("#drawer .receipt-amount")
-    receipt = a.page.inner_text("#drawer")
-    assert "₹1,499.00" in receipt and "Paid with" in receipt and "UPI" in receipt
-    assert a.errors == []
-
-
-def test_each_store_is_its_own_site(app, rupee_app):
-    """The stores are reached by address only: no switch between them, and separate books."""
-    us = app().open("activity")
-    assert "Prepaid Gift Card, $500" in us.page.inner_text("#v-activity")
-    india = rupee_app().open("activity")
-    text = india.page.inner_text("body")
-    assert "$500" not in india.page.inner_text("#v-activity")  # the US store's blocked gift card stays there
-    assert "US store" not in text and india.page.query_selector("a[href='/us/']") is None
-    assert us.errors == [] and india.errors == []

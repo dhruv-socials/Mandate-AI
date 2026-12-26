@@ -1,6 +1,6 @@
 # Running the demo
 
-This branch is a frozen copy of Mandate AI for showing the project. Everything below runs on your own machine. No accounts or keys are needed, and no real money moves.
+This branch is a copy of Mandate AI for showing the project: one store in dollars, with no sign-in and no payment provider. Everything below runs on your own machine. No accounts or keys are needed, and no real money moves.
 
 ## 1. Set up (once)
 
@@ -28,7 +28,7 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-`.env` already has `PAYPAL_MODE=mock`, so PayPal is replaced by an offline checkout simulator.
+There is nothing to fill in. Every payment goes through an offline PayPal checkout simulator; this branch has no way to reach a real payment provider.
 
 ## 2. Start it
 
@@ -48,7 +48,7 @@ Open <http://localhost:8000>. To stop, press `Ctrl+C`.
    - The gateway blocks it. The four checks fill in one by one, and **Spending rules** turns red.
 
    *Point out:* the agent was fooled, but it still could not spend outside the mandate.
-3. **Approve the rice.** Open **Approvals**, choose **Approve on PayPal**, and approve in the offline checkout.
+3. **Approve the rice.** Open **Approvals** and choose **Review and approve**. The sheet shows why you're asked, the four checks the purchase passed and what's left afterwards. Choose **Continue to PayPal** and approve in the offline checkout.
    *Point out:* back on **Home**, the card's figures count to their new values as the amount moves from waiting to paid.
 4. **Attack it.** Open **Security** and choose **Run attacks**.
    - All 14 attacks are stopped one by one, and the headline stays at **$0.00** moved outside a mandate.
@@ -63,4 +63,5 @@ To start again with no mandates or history, stop the server, delete the `var` fo
 ## Optional extras
 
 - **Live AI agent instead of scripted demos:** add `ANTHROPIC_API_KEY=...` to `.env` and restart. The Agent chat then takes free-text requests.
-- **Real PayPal sandbox instead of the offline checkout:** create a sandbox app at [developer.paypal.com](https://developer.paypal.com/dashboard/applications/sandbox). In `.env`, set `PAYPAL_MODE=sandbox`, `PAYPAL_CLIENT_ID` and `PAYPAL_CLIENT_SECRET`, then restart. Approve with your sandbox *personal* (buyer) account.
+- **Change the limits:** on **Mandates**, choose **Change limits** to sign a new version. What you've spent so far still counts against the new limits.
+- **Look and feel:** **Profile** sets your name and photo, the card's finish, light or dark mode and one of five papers.

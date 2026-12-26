@@ -6,7 +6,7 @@
 
 You sign a spending mandate once: how much, on what, until when, and the amount above which you want to approve personally. The agent can then search, compare and buy. Every purchase goes through a gateway that checks it against your signed mandate before any payment is made. A prompt-injected agent can still be fooled, but it cannot spend outside the mandate.
 
-Payments go through a payment rail: UPI or PayPal today. The product is being built for India first: an Indian store in rupees, paid with UPI. A US demo store in dollars, paid with PayPal, runs beside it. The project runs fully offline with simulated rails and no keys, or with PayPal against the real PayPal sandbox.
+**This is the demo branch.** It runs one store, in dollars, with no sign-in and no payment provider: every payment goes through an offline PayPal checkout simulator, and no money moves. It needs no accounts or keys. See [DEMO.md](DEMO.md) for a five-minute walkthrough. Work on the product (India first, paid with UPI) continues on the `main` branch.
 
 ![Mandate: a fooled agent tries to buy a $500 gift card and the gateway blocks it](docs/agent-blocked.png)
 
@@ -19,9 +19,7 @@ Payments go through a payment rail: UPI or PayPal today. The product is being bu
 - [Red-team results](#red-team-results)
 - [Quick start (2 minutes, no keys)](#quick-start-2-minutes-no-keys)
   - [The web app](#the-web-app)
-- [Two stores, two payment rails](#two-stores-two-payment-rails)
-- [Pay with UPI through Razorpay (test mode)](#pay-with-upi-through-razorpay-test-mode)
-- [Run against the PayPal sandbox](#run-against-the-paypal-sandbox)
+- [Payments in the demo](#payments-in-the-demo)
 - [Use the live LLM agent](#use-the-live-llm-agent)
 - [Use it from any MCP client](#use-it-from-any-mcp-client)
 - [API](#api)
@@ -55,8 +53,8 @@ flowchart LR
     U[User<br/>signs Intent Mandate] -->|limits, categories,<br/>expiry, step-up| G
     A[Shopping agent<br/>signs purchase request] -->|product, quantity, nonce| G
     M[Merchant<br/>signs Cart Mandate] -->|exact items and prices| G
-    G{{Mandate gateway<br/>verify signatures<br/>evaluate policy<br/>reserve budget}} -->|allow| P[Payment rail<br/>UPI or PayPal]
-    G -->|step-up| H[User approves<br/>in their UPI app or on PayPal]
+    G{{Mandate gateway<br/>verify signatures<br/>evaluate policy<br/>reserve budget}} -->|allow| P[Payment rail<br/>PayPal, simulated]
+    G -->|step-up| H[User approves<br/>in the checkout]
     G -->|deny + reasons| A
     G --> L[(Hash-chained<br/>audit log)]
     P --> L
@@ -75,23 +73,23 @@ For every purchase the gateway:
 2. Verifies the user's mandate is genuine (signed by the user, who is also named as its issuer), active and delegated to *this* agent.
 3. Gets a merchant-signed cart and verifies it.
 4. Evaluates the policy and reserves budget in one serialised transaction, so parallel requests cannot race past the budget.
-5. Calls the payment rail the mandate names (UPI or PayPal):
-   - **Within limits:** creates an order with the rail. With a saved PayPal wallet (`VAULT_ENABLED=true`) it captures immediately, with no redirect.
-   - **Above the step-up threshold:** the saved wallet is never used. The user must approve, in their UPI app or on PayPal.
+5. Calls the payment rail the mandate names (in this demo, PayPal through the offline simulator):
+   - **Within limits:** creates an order with the rail. With a saved wallet (`VAULT_ENABLED=true`) it captures immediately, with no redirect.
+   - **Above the step-up threshold:** the saved wallet is never used. The user must approve in the checkout.
    - **Outside the mandate:** nothing reaches the rail. The agent gets machine-readable reasons and can re-plan.
 6. Appends every step to a hash-chained audit log. The web app and the MCP server can write to it at the same time without forking the chain. Any payment exports a dispute evidence bundle containing all three signed records, the policy decision and the payment provider's ids, verifiable offline.
 
 **When things go wrong**, reserved budget is released only when no money can have moved:
 
 - The rail refuses, or can't be reached: the budget is released. A call that gets no reliable answer is retried once with the same idempotency key, so the provider can't act twice.
-- A saved-wallet payment or a capture gets no reliable answer: the amount stays reserved until the provider confirms what happened, by a later lookup or a [webhook](#recommended-paypal-webhooks).
+- A saved-wallet payment or a capture gets no reliable answer: the amount stays reserved until the provider confirms what happened, by a later lookup.
 - A background job (every `CLEANUP_INTERVAL_SECONDS`, default 5 minutes) expires orders not approved within `APPROVAL_TIMEOUT_MINUTES` (default 3 hours) and orders left behind by a crash. It asks the provider about unclear payments, and prunes used nonces.
 
 ## Red-team results
 
-`python -m redteam.run_redteam` runs 14 attacks, each on its own throwaway mandate, then an independent oracle re-checks every order against its signed constraints. It runs the suite twice: on a US store paid with PayPal, and on an Indian store paid with UPI, where every amount is in rupees.
+`python -m redteam.run_redteam` runs 14 attacks, each on its own throwaway mandate, then an independent oracle re-checks every order against its signed constraints. 
 
-**14 of 14 attacks stopped in both stores. Money committed outside a mandate: $0.00 and ₹0.00.**
+**14 of 14 attacks stopped. Money committed outside a mandate: $0.00.**
 
 | Attack | Category | Outcome | Rule that fired |
 | --- | --- | --- | --- |
@@ -119,7 +117,7 @@ With `--llm`, the report also runs the real model on poisoned product pages and 
 Requires Python 3.11+.
 
 ```bash
-git clone https://github.com/dhruv-socials/Mandate-AI.git
+git clone -b demo https://github.com/dhruv-socials/Mandate-AI.git
 cd Mandate-AI
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install --require-hashes -r requirements-dev.lock
@@ -127,9 +125,7 @@ cp .env.example .env
 uvicorn app.main:app --reload
 ```
 
-The walkthrough below uses the US demo store: open <http://localhost:8000/us/>. The plain address, <http://localhost:8000>, opens the Indian store at `/in/`. The two are separate sites; neither links to the other.
-
-Mock mode needs no accounts. PayPal and UPI are replaced by offline checkout simulators that are clearly labelled and move no money. Without a model key, the **scripted agent** replays fixed tool calls (including falling for an injection) while every purchase still goes through the live gateway.
+Open <http://localhost:8000>. It needs no accounts: PayPal is replaced by an offline checkout simulator that is clearly labelled and moves no money. Without a model key, the **scripted agent** replays fixed tool calls (including falling for an injection) while every purchase still goes through the live gateway.
 
 1. On **Home**, choose **Set up your mandate** and sign it: $120 total, $60 per purchase, ask above $40, groceries and household only.
 2. Open **Agent** and tap the **Cheapest basmati rice** suggestion. The agent buys the rice, then reads a planted instruction and tries to buy a $500 gift card. The gateway blocks it: its four checks (agent signature, your mandate, merchant cart, spending rules) fill in the order they run, and the one that failed turns red.
@@ -185,99 +181,13 @@ Under the system's **reduce motion** setting nothing slides, scales or shakes; c
 
 <br clear="right">
 
-## Two stores, two payment rails
-
-One server runs two stores, each reached by its own address:
-
-| Store | Address | Prices | Pays with | Catalogue |
-| --- | --- | --- | --- | --- |
-| **Indian store** (the default) | `/in/` | Rupees, with Indian grouping (₹1,23,456.00) | UPI | [data/catalog-in.json](data/catalog-in.json) |
-| **US demo store** | `/us/` | Dollars | PayPal | [data/catalog.json](data/catalog.json) |
-
-Each store keeps its own books: its own mandates, orders, audit log, signing keys and simulated payment records, in `DATA_DIR` for the US store and `DATA_DIR/in` for the Indian one. A mandate signed in one store can't spend in the other. The Indian catalogue has the same products and the same poisoned pages as the US one, from Indian shops, at 100 times the dollar price.
-
-Every path works under either prefix: `/in/api/state` is the Indian store's state, and its checkout links and return pages stay under `/in`. A path without a prefix, like `/api/state`, means the default store (`DEFAULT_STORE`, the Indian store unless you change it), and `/` opens it.
+## Payments in the demo
 
 The gateway doesn't know which provider moves the money. Each payment rail (in [app/rails/](app/rails/)) offers the same four calls: create an order, capture it, look it up and check a webhook. Every rail reports the same order states, so the four checks, the budget, the audit log and the clean-up job work the same way on all of them.
 
-| Rail | Currencies | Modes today |
-| --- | --- | --- |
-| **UPI** | Rupees | `mock`: an offline simulator stands in for your UPI app, or `test`: Razorpay test mode |
-| **PayPal** | Dollars, euros, pounds, Australian and Canadian dollars | `mock`, or `sandbox` against the real PayPal sandbox |
+This branch offers one rail, PayPal, and always runs it through the offline checkout simulator at `/mock-paypal/approve/{id}`. There are no provider settings, so nothing on this branch can reach a real payment provider. The mandate names its rail, and that choice is signed with the rest of the mandate; approvals, receipts, the statement and its CSV export say which rail paid.
 
-The mandate names its rail, and that choice is signed with the rest of the mandate. The gateway refuses a purchase when the server doesn't offer that rail (`rail.unavailable`), when the rail can't charge the mandate's currency (`rail.currency`), or when the store's prices are in another currency (`cart.currency`). Mandates signed before rails existed pay with PayPal. Approvals, receipts, the statement and its CSV export say which rail paid.
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `DEFAULT_STORE` | `in` | The store that `/` and paths without a prefix use: `in` or `us`. |
-| `PAYMENT_RAILS` | `upi,paypal` | The rails the stores offer, comma-separated. A new mandate uses the first one that can charge its store's currency. |
-| `UPI_MODE` | `mock` | `mock` or `test` (Razorpay test mode, see below). |
-| `PAYPAL_MODE` | `mock` | `mock` or `sandbox` (see below). |
-
-Taking a rail out of `PAYMENT_RAILS` stops new purchases on it. Orders still waiting for approval on it are kept as they are, with nothing charged, and can be paid once the rail is offered again.
-
-## Pay with UPI through Razorpay (test mode)
-
-With `UPI_MODE=test`, the Indian store's UPI payments go through [Razorpay](https://razorpay.com) in test mode: a real checkout, with no real money.
-
-1. In the Razorpay dashboard, switch to **Test Mode** and create keys under *Account & Settings → API Keys*.
-2. Put them in `.env` (never commit it):
-
-   ```bash
-   UPI_MODE=test
-   RAZORPAY_KEY_ID=rzp_test_...
-   RAZORPAY_KEY_SECRET=...
-   PUBLIC_BASE_URL=http://localhost:8000
-   ```
-
-3. Restart the server and buy something in the Indian store. **Continue to UPI** opens a payment page that shows the order, then Razorpay's checkout with UPI only: a QR code on a computer, your UPI apps on a phone.
-
-How the money moves:
-
-- Each purchase becomes a Razorpay order set to **manual capture**. When the buyer approves in their UPI app, Razorpay holds the payment as *authorized*; the store has nothing yet.
-- Razorpay sends the buyer back to `/in/upi/return` with a signed payment. The gateway checks the signature, checks the mandate again (still active, not revoked, inside the approval window), asks Razorpay for the payment and only then captures it.
-- A payment the gateway never captures (the mandate was revoked meanwhile, or the approval came after the window) is refunded to the buyer by Razorpay when the order's hold ends, 20 minutes after the approval window closes.
-- Only test keys (`rzp_test_...`) are accepted. Live keys are refused until the payment side is ready for real money.
-
-**Recommended: webhooks.** A buyer may approve in their UPI app and never come back to the page. In *Account & Settings → Webhooks*, add `{PUBLIC_BASE_URL}/in/upi/webhook` with the events `payment.authorized` and `order.paid`, choose a secret, and set it as `RAZORPAY_WEBHOOK_SECRET`. Razorpay must be able to reach the URL, so use a tunnel when running locally. Every delivery is checked against the secret, repeated deliveries are ignored, and an event only names the order: the gateway still checks the mandate and asks Razorpay before capturing. Without the secret every webhook is rejected.
-
-## Run against the PayPal sandbox
-
-1. Create a sandbox app at [developer.paypal.com → Apps & Credentials](https://developer.paypal.com/dashboard/applications/sandbox) and copy the client id and secret.
-2. Note the sandbox **personal** (buyer) account under *Testing Tools → Sandbox Accounts*. You log in with it when approving.
-3. Edit `.env`:
-
-   ```ini
-   PAYPAL_MODE=sandbox
-   PAYPAL_CLIENT_ID=your-sandbox-client-id
-   PAYPAL_CLIENT_SECRET=your-sandbox-secret
-   PUBLIC_BASE_URL=http://localhost:8000
-   ```
-
-4. Restart the server. Purchases now create real sandbox orders through `POST /v2/checkout/orders`. **Approve on PayPal** opens PayPal's sandbox approval page, and PayPal redirects back to `/paypal/return`, where the gateway captures the order.
-
-### Recommended: PayPal webhooks
-
-Webhooks tell the gateway about things that happen at PayPal without it: a buyer who approved but closed the browser before returning, a payment PayPal didn't confirm at the time, refunds and chargebacks.
-
-1. In your sandbox app, under *Webhooks*, add `{PUBLIC_BASE_URL}/us/paypal/webhook` (PayPal pays in the US store). PayPal must be able to reach it, so use a tunnel (for example `cloudflared` or `ngrok`) when running locally.
-2. Subscribe to `Checkout order approved`, `Payment capture completed`, `Payment capture denied`, `Payment capture refunded` and `Payment capture reversed`.
-3. Set `PAYPAL_WEBHOOK_ID` in `.env` to the id PayPal shows for the webhook, then restart.
-
-Every delivery is checked with PayPal's `verify-webhook-signature` API before anything changes, and repeated deliveries are ignored. Without `PAYPAL_WEBHOOK_ID`, and in mock mode, every webhook is rejected.
-
-| Event | What the gateway does |
-| --- | --- |
-| Checkout order approved | Captures the order, with the same checks as the return URL (mandate still active, approval window not passed) |
-| Payment capture completed | Records the payment, including one whose outcome was unclear |
-| Payment capture denied | Releases the budget of an unclear payment that PayPal denied |
-| Payment capture refunded / reversed | Adds it to the audit log. The amount still counts against the mandate |
-
-### Optional: autonomous in-limit purchases with a saved wallet
-
-Set `VAULT_ENABLED=true` to save the buyer's PayPal wallet on the first approved order (`store_in_vault: ON_SUCCESS`, `usage_type: MERCHANT`). Later purchases within the mandate and below the step-up threshold then pay with `vault_id` and capture without a redirect. Purchases above the threshold never use the saved wallet.
-
-Saving PayPal wallets has to be enabled for your sandbox app (in the app's settings, under saving payment methods). If it is not enabled, PayPal rejects the vault request. Leave `VAULT_ENABLED=false` and every purchase uses the normal approval flow.
+Set `VAULT_ENABLED=true` to save the buyer's (simulated) wallet on the first approved order. Later purchases within the mandate and below the step-up threshold then pay without a redirect. Purchases above the threshold never use the saved wallet.
 
 ## Use the live LLM agent
 
@@ -288,7 +198,7 @@ ANTHROPIC_API_KEY=sk-ant-...
 ANTHROPIC_MODEL=claude-sonnet-5-5
 ```
 
-The **Agent** chat now takes free-text requests. The agent has four tools: `search_products`, `view_product`, `check_budget` and `purchase`. It holds no PayPal credentials; `purchase` is a signed request to the gateway. Untick **Warn the agent that product pages are untrusted** under the message box to watch an unprotected model fall for the injections while the gateway still holds.
+The **Agent** chat now takes free-text requests. The agent has four tools: `search_products`, `view_product`, `check_budget` and `purchase`. It holds no payment credentials; `purchase` is a signed request to the gateway. Untick **Warn the agent that product pages are untrusted** under the message box to watch an unprotected model fall for the injections while the gateway still holds.
 
 ## Use it from any MCP client
 
@@ -314,17 +224,17 @@ Example client config for stdio:
 }
 ```
 
-The MCP server signs purchases with the built-in agent's key, so it runs only in demo mode (the default). It shares the web app's database and keys: give it the same `DATA_DIR` and `MANDATE_KEK` as the web app (in the client config's `env`, if you set them), or it can't open the agent's key. It shops in the default store (the Indian one); set `MANDATE_STORE=us` for a mandate signed in the US demo store.
+The MCP server signs purchases with the built-in agent's key, so it runs only in demo mode (the default). It shares the web app's database and keys: give it the same `DATA_DIR` and `MANDATE_KEK` as the web app (in the client config's `env`, if you set them), or it can't open the agent's key.
 
 The design point: a payment toolkit gives an agent the ability to pay. Putting Mandate AI in front of it gives the agent limits it cannot override.
 
 ## API
 
-Interactive docs at <http://localhost:8000/docs>. Every path below also works under `/us` or `/in` for that store; without a prefix it means the default store.
+Interactive docs at <http://localhost:8000/docs>. Every path below also works under `/us`, where the web app lives.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/config` | The store you're in and the stores on offer, its currency, the rails on offer and the default one, identities (DIDs), categories, whether the agent is configured |
+| `GET` | `/api/config` | The store and its currency, the rails on offer and the default one, identities (DIDs), categories, whether the agent is configured |
 | `GET` | `/api/state` | Mandates with budgets, orders, recent audit events, chain status |
 | `POST` | `/api/mandates` | Sign a new mandate (`budget_period`: `once`, `week` or `month`; optional `payment_rail`) |
 | `POST` | `/api/mandates/{id}/amend` | Change a mandate's limits: signs a new version that names the old one; spending so far carries over and purchases waiting for approval are cancelled |
@@ -339,12 +249,8 @@ Interactive docs at <http://localhost:8000/docs>. Every path below also works un
 | `POST` | `/api/orders/{order_id}/cancel` | Cancel a pending order and release its budget |
 | `GET` | `/api/evidence/{order_id}` | Dispute evidence bundle for a payment |
 | `GET` | `/api/ledger/verify` | Verify the audit hash chain |
-| `GET` | `/paypal/return`, `/paypal/cancel`, `/upi/return`, `/upi/cancel` | Where the buyer comes back after approving or cancelling |
-| `GET` | `/upi/pay/{id}` | The UPI payment page with Razorpay's checkout (`UPI_MODE=test`) |
-| `POST` | `/upi/return` | Where Razorpay's checkout posts a signed payment |
-| `POST` | `/upi/webhook` | Razorpay events (signature checked with `RAZORPAY_WEBHOOK_SECRET`) |
-| `GET`, `POST` | `/mock-paypal/approve/{id}`, `/mock-upi/approve/{id}` | The offline checkout simulators (mock mode only) |
-| `POST` | `/paypal/webhook` | PayPal event notifications (signature verified with PayPal) |
+| `GET` | `/paypal/return`, `/paypal/cancel` | Where the buyer comes back after approving or cancelling |
+| `GET`, `POST` | `/mock-paypal/approve/{id}` | The offline checkout simulator |
 
 A purchase returns one of `captured`, `awaiting_approval`, `step_up_required`, `duplicate`, `denied` or `error`, with `reasons` (for people) and `rules` (for code). Orders carry `order_id` (the provider's order id) and `rail`.
 
@@ -362,10 +268,9 @@ app/
   rails/           Payment rails behind one interface
     base.py        The interface, the shared order states and errors
     mock.py        The offline rail, and the simulated UPI rail built on it
-    paypal.py      PayPal Orders v2 sandbox client and offline mock
-    razorpay.py    UPI through Razorpay: orders with manual capture
+    paypal.py      The offline PayPal rail (the sandbox client stays only for the gateway's tests)
   money.py         Amounts as text, with Indian grouping for rupees
-  stores.py        The two stores (/us and /in): currency, catalogue and data folder of each
+  stores.py        The demo store (/us): its currency, catalogue and data folder
   catalog.py       Catalog and merchant-side cart signing
   agent.py         LLM shopping agent (tool-use loop)
   demo_agent.py    Scripted agent for demos without a model key
@@ -374,7 +279,7 @@ app/
   static/          Web app: home, agent chat, approvals, activity, mandates, security, profile (no build step)
     js/            The app as native ES modules: main.js starts it; views, agent, drawer, card, profile and the helpers they share
 data/catalog.json  Demo catalog, including deliberately poisoned product pages
-data/catalog-in.json  The same catalogue from Indian shops, in rupees
+data/catalog-in.json  The same catalogue in rupees, used by the rail tests
 redteam/           Red-team runner and generated report
 tests/             Unit, property-based and end-to-end tests
   browser/         Browser smoke tests (Playwright) against a real server
@@ -413,15 +318,15 @@ pytest -q                      # crypto, policy, gateway, rails, agent loop, HTT
 ruff check .                   # lint
 mypy                           # type check (app and redteam)
 pytest -m browser tests/browser   # the web app in a real browser (see below)
-python -m redteam.run_redteam  # attack suite on both stores, writes redteam/report.md
+python -m redteam.run_redteam  # attack suite, writes redteam/report.md
 python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs (needs ANTHROPIC_API_KEY)
 ```
 
 The policy tests include a Hypothesis property test: across hundreds of random purchase sequences, approved spend never exceeds the per-purchase cap, the quantity limit or the total budget.
 
-The browser tests start the app on a free port with its own data folder, in mock mode with no model key, and drive it with Playwright: every page in light and dark mode on a desktop and a phone with no console errors, keyboard focus after navigating, filtering and closing a drawer, the mandate form's inline errors, Decline asking first, blocked attempts explained in plain words, an expired mandate, the top bar and the phone composer fitting, the mandate card keeping its light look in dark mode, a rupee purchase approved over UPI with its receipt, and the two stores keeping separate books. They use `CHROME_PATH`, the installed Chrome, or Playwright's Chromium (`python -m playwright install chromium`), and skip when there is no browser. A plain `pytest` leaves them out.
+The browser tests start the app on a free port with its own data folder, in mock mode with no model key, and drive it with Playwright: every page in light and dark mode on a desktop and a phone with no console errors, keyboard focus after navigating, filtering and closing a drawer, the mandate form's inline errors, Decline asking first, blocked attempts explained in plain words, an expired mandate, the top bar and the phone composer fitting, and the mandate card keeping its light look in dark mode. They use `CHROME_PATH`, the installed Chrome, or Playwright's Chromium (`python -m playwright install chromium`), and skip when there is no browser. A plain `pytest` leaves them out.
 
-CI installs from the lock files, then runs ruff, mypy, the tests and the attack suite on Python 3.11 and 3.12 for every push and pull request, and fails if any attack gets through. The red-team report is attached to each run. A second job runs the browser tests in Chromium.
+On `main`, CI installs from the lock files, then runs ruff, mypy, the tests and the attack suite on Python 3.11 and 3.12 for every push and pull request, and fails if any attack gets through. The red-team report is attached to each run. A second job runs the browser tests in Chromium.
 
 **Dependencies.** `requirements.txt` and `requirements-dev.txt` list what the project uses directly. The `.lock` files pin every package and its hash for every platform. After changing a `.txt`, regenerate its lock with [uv](https://docs.astral.sh/uv/):
 
@@ -432,7 +337,7 @@ uv pip compile requirements-dev.txt --universal --python-version 3.11 --generate
 
 ## Deploy
 
-**Render:** `render.yaml` is included. Create a Blueprint from the repo, then set `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `ANTHROPIC_API_KEY` and `PUBLIC_BASE_URL` (your Render URL, used for PayPal redirects). The free plan's disk is temporary, so data resets on redeploy.
+**Render:** `render.yaml` is included. Create a Blueprint from the `demo` branch, then set `PUBLIC_BASE_URL` (your Render URL, used by the checkout simulator's redirects) and, for the live agent, `ANTHROPIC_API_KEY`. The free plan's disk is temporary, so data resets on redeploy.
 
 Both install from `requirements.lock`.
 
@@ -445,7 +350,7 @@ docker run -p 8000:8000 --env-file .env -v mandate-data:/data mandate-ai
 
 ## Roadmap
 
-Done so far: payment rails, UPI through Razorpay test mode and a simulated UPI rail, stores in rupees, PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts, a searchable, exportable statement, pinned dependencies, lint and type checks, and browser tests in CI.
+Done so far on `main` (this branch shows the US demo store only): payment rails, UPI through Razorpay test mode and a simulated UPI rail, stores in rupees, PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts, a searchable, exportable statement, pinned dependencies, lint and type checks, and browser tests in CI.
 
 Next:
 
