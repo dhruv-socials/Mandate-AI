@@ -20,6 +20,7 @@ Payments go through a payment rail: UPI or PayPal today. The product is being bu
 - [Quick start (2 minutes, no keys)](#quick-start-2-minutes-no-keys)
   - [The web app](#the-web-app)
 - [Two stores, two payment rails](#two-stores-two-payment-rails)
+- [Pay with UPI through Razorpay (test mode)](#pay-with-upi-through-razorpay-test-mode)
 - [Run against the PayPal sandbox](#run-against-the-paypal-sandbox)
 - [Use the live LLM agent](#use-the-live-llm-agent)
 - [Use it from any MCP client](#use-it-from-any-mcp-client)
@@ -201,7 +202,7 @@ The gateway doesn't know which provider moves the money. Each payment rail (in [
 
 | Rail | Currencies | Modes today |
 | --- | --- | --- |
-| **UPI** | Rupees | `mock`: an offline simulator stands in for your UPI app |
+| **UPI** | Rupees | `mock`: an offline simulator stands in for your UPI app, or `test`: Razorpay test mode |
 | **PayPal** | Dollars, euros, pounds, Australian and Canadian dollars | `mock`, or `sandbox` against the real PayPal sandbox |
 
 The mandate names its rail, and that choice is signed with the rest of the mandate. The gateway refuses a purchase when the server doesn't offer that rail (`rail.unavailable`), when the rail can't charge the mandate's currency (`rail.currency`), or when the store's prices are in another currency (`cart.currency`). Mandates signed before rails existed pay with PayPal. Approvals, receipts, the statement and its CSV export say which rail paid.
@@ -210,10 +211,35 @@ The mandate names its rail, and that choice is signed with the rest of the manda
 | --- | --- | --- |
 | `DEFAULT_STORE` | `in` | The store that `/` and paths without a prefix use: `in` or `us`. |
 | `PAYMENT_RAILS` | `upi,paypal` | The rails the stores offer, comma-separated. A new mandate uses the first one that can charge its store's currency. |
-| `UPI_MODE` | `mock` | Only `mock` so far. A real UPI provider in test mode comes next. |
+| `UPI_MODE` | `mock` | `mock` or `test` (Razorpay test mode, see below). |
 | `PAYPAL_MODE` | `mock` | `mock` or `sandbox` (see below). |
 
 Taking a rail out of `PAYMENT_RAILS` stops new purchases on it. Orders still waiting for approval on it are kept as they are, with nothing charged, and can be paid once the rail is offered again.
+
+## Pay with UPI through Razorpay (test mode)
+
+With `UPI_MODE=test`, the Indian store's UPI payments go through [Razorpay](https://razorpay.com) in test mode: a real checkout, with no real money.
+
+1. In the Razorpay dashboard, switch to **Test Mode** and create keys under *Account & Settings → API Keys*.
+2. Put them in `.env` (never commit it):
+
+   ```bash
+   UPI_MODE=test
+   RAZORPAY_KEY_ID=rzp_test_...
+   RAZORPAY_KEY_SECRET=...
+   PUBLIC_BASE_URL=http://localhost:8000
+   ```
+
+3. Restart the server and buy something in the Indian store. **Continue to UPI** opens a payment page that shows the order, then Razorpay's checkout with UPI only: a QR code on a computer, your UPI apps on a phone.
+
+How the money moves:
+
+- Each purchase becomes a Razorpay order set to **manual capture**. When the buyer approves in their UPI app, Razorpay holds the payment as *authorized*; the store has nothing yet.
+- Razorpay sends the buyer back to `/in/upi/return` with a signed payment. The gateway checks the signature, checks the mandate again (still active, not revoked, inside the approval window), asks Razorpay for the payment and only then captures it.
+- A payment the gateway never captures (the mandate was revoked meanwhile, or the approval came after the window) is refunded to the buyer by Razorpay when the order's hold ends, 20 minutes after the approval window closes.
+- Only test keys (`rzp_test_...`) are accepted. Live keys are refused until the payment side is ready for real money.
+
+**Recommended: webhooks.** A buyer may approve in their UPI app and never come back to the page. In *Account & Settings → Webhooks*, add `{PUBLIC_BASE_URL}/in/upi/webhook` with the events `payment.authorized` and `order.paid`, choose a secret, and set it as `RAZORPAY_WEBHOOK_SECRET`. Razorpay must be able to reach the URL, so use a tunnel when running locally. Every delivery is checked against the secret, repeated deliveries are ignored, and an event only names the order: the gateway still checks the mandate and asks Razorpay before capturing. Without the secret every webhook is rejected.
 
 ## Run against the PayPal sandbox
 
@@ -314,6 +340,9 @@ Interactive docs at <http://localhost:8000/docs>. Every path below also works un
 | `GET` | `/api/evidence/{order_id}` | Dispute evidence bundle for a payment |
 | `GET` | `/api/ledger/verify` | Verify the audit hash chain |
 | `GET` | `/paypal/return`, `/paypal/cancel`, `/upi/return`, `/upi/cancel` | Where the buyer comes back after approving or cancelling |
+| `GET` | `/upi/pay/{id}` | The UPI payment page with Razorpay's checkout (`UPI_MODE=test`) |
+| `POST` | `/upi/return` | Where Razorpay's checkout posts a signed payment |
+| `POST` | `/upi/webhook` | Razorpay events (signature checked with `RAZORPAY_WEBHOOK_SECRET`) |
 | `GET`, `POST` | `/mock-paypal/approve/{id}`, `/mock-upi/approve/{id}` | The offline checkout simulators (mock mode only) |
 | `POST` | `/paypal/webhook` | PayPal event notifications (signature verified with PayPal) |
 
@@ -334,6 +363,7 @@ app/
     base.py        The interface, the shared order states and errors
     mock.py        The offline rail, and the simulated UPI rail built on it
     paypal.py      PayPal Orders v2 sandbox client and offline mock
+    razorpay.py    UPI through Razorpay: orders with manual capture
   money.py         Amounts as text, with Indian grouping for rupees
   stores.py        The two stores (/us and /in): currency, catalogue and data folder of each
   catalog.py       Catalog and merchant-side cart signing
@@ -415,11 +445,11 @@ docker run -p 8000:8000 --env-file .env -v mandate-data:/data mandate-ai
 
 ## Roadmap
 
-Done so far: payment rails with a simulated UPI rail and stores in rupees, PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts, a searchable, exportable statement, pinned dependencies, lint and type checks, and browser tests in CI.
+Done so far: payment rails, UPI through Razorpay test mode and a simulated UPI rail, stores in rupees, PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts, a searchable, exportable statement, pinned dependencies, lint and type checks, and browser tests in CI.
 
 Next:
 
-- **UPI for real.** A UPI provider in test mode: pay by UPI app or QR code, webhooks and refunds, then UPI AutoPay so in-limit purchases need no step each time.
+- **More UPI.** Refunds, then UPI AutoPay so in-limit purchases need no step each time.
 - **Accounts and device keys.** Phone sign-in, per-user data, and mandates signed on the user's device (passkeys) instead of the server.
 - **Richer mandates.** Velocity limits (so many purchases a day), per-merchant and per-category caps, allowed hours, a merchant allowlist, multi-item carts.
 - **Refunds.** A refunded state everywhere, with the amount returned to the budget if the mandate allows it.

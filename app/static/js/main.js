@@ -138,6 +138,7 @@ export function handleReturn() {
     captured: [`Payment approved and paid with ${via}.`, true],
     processing: [`Payment approved. ${via} is completing it now.`, true],
     cancelled: [`You declined in ${via}. Nothing was charged.`, true],
+    failed: [`The ${via} payment didn't go through. Nothing was charged; you can try again from Approvals.`, false],
     denied: ["That order can no longer be paid.", false],
     error: [`${via} returned an error. See the payment details.`, false],
     unknown: ["That payment wasn't found.", false],

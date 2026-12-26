@@ -41,8 +41,14 @@ class Settings:
     # Payment rails this server offers, in order of preference. A new mandate signs one of
     # them: the first that can charge the store's currency, unless the person picks another.
     payment_rails: tuple[str, ...] = tuple(r.strip().lower() for r in os.getenv("PAYMENT_RAILS", "upi,paypal").split(",") if r.strip())
-    # "mock": an offline UPI checkout simulator. ("test" will mean Razorpay test mode: roadmap phase B.)
+    # "mock": an offline UPI checkout simulator. "test": real UPI checkout through Razorpay test mode.
     upi_mode: str = os.getenv("UPI_MODE", "mock")
+    # Razorpay test keys (dashboard > Account & Settings > API keys); only rzp_test_ keys are accepted.
+    razorpay_key_id: str = os.getenv("RAZORPAY_KEY_ID", "")
+    razorpay_key_secret: str = os.getenv("RAZORPAY_KEY_SECRET", "")
+    razorpay_base_url: str = os.getenv("RAZORPAY_BASE_URL", "https://api.razorpay.com")
+    # Secret of the webhook registered for {PUBLIC_BASE_URL}/in/upi/webhook. Empty = webhooks rejected.
+    razorpay_webhook_secret: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
     brand_name: str = os.getenv("BRAND_NAME", "Mandate Demo Store")
 
     anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")

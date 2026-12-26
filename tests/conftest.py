@@ -1,3 +1,10 @@
+import os
+
+# Tests never reach a real payment provider, whatever a developer's .env says: these win over
+# .env, which app.config loads without overriding variables that are already set.
+os.environ.update({"PAYPAL_MODE": "mock", "UPI_MODE": "mock", "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": "",
+                   "RAZORPAY_WEBHOOK_SECRET": "", "ANTHROPIC_API_KEY": ""})
+
 import importlib
 from decimal import Decimal
 from pathlib import Path

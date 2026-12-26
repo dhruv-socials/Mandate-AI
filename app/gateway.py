@@ -683,6 +683,31 @@ class MandateGateway:
         return {"action": "recorded", "event": event_type}
 
     # ------------------------------------------------------------------ housekeeping
+    # ------------------------------------------------------------------ Razorpay (UPI) webhooks
+    UPI_EVENTS = ("payment.authorized", "order.paid", "payment.captured")
+
+    def handle_upi_event(self, event: Any) -> dict:
+        """A Razorpay webhook whose signature was verified. The buyer approved in their UPI
+        app, possibly without coming back to us: finish the approval the way the return page
+        would. complete_approval re-checks the mandate, asks Razorpay and captures, so the
+        event's own contents are never trusted for money; it only names the order."""
+        if not isinstance(event, dict):
+            return {"ignored": "not an event"}
+        kind = event.get("event")
+        payment = _dig(event, "payload", "payment", "entity") or {}
+        order_id = (payment.get("order_id") if isinstance(payment, dict) else None) or _dig(event, "payload", "order", "entity", "id")
+        if kind not in self.UPI_EVENTS or not isinstance(order_id, str):
+            return {"ignored": kind}
+        order = self.ledger.get_order(order_id)
+        if not order or order["rail"] != "upi":
+            return {"ignored": "unknown order"}
+        self.ledger.append_event("payment.webhook", {"rail": "upi", "event_type": kind,
+                                                     "payment_id": payment.get("id") if isinstance(payment, dict) else None},
+                                 order["mandate_id"], order_id)
+        if order["status"] == "captured":
+            return {"handled": kind, "status": "captured"}
+        return {"handled": kind, "status": self.complete_approval(order_id)["status"]}
+
     def cleanup(self, now: datetime | None = None) -> dict:
         """Periodic housekeeping, run by app.cleanup_job. Safe to call any time, from any process.
 

@@ -13,11 +13,13 @@ import os
 from contextlib import asynccontextmanager, suppress
 from decimal import Decimal
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -33,7 +35,8 @@ from .gateway import MandateNotActive
 from .keystore import KeystoreError
 from .models import Constraints
 from .money import money_text
-from .rails import MockRail, PaymentError, default_rail
+from .rails import MockRail, PaymentError, RazorpayUPI, default_rail
+from .rails.razorpay import paise
 from .stores import current_store, default_store, reset_store, split_path, stores, use_store
 
 log = logging.getLogger(__name__)
@@ -469,11 +472,103 @@ def upi_return(token: str) -> RedirectResponse:
     return RedirectResponse(f"{_home()}?payment={result['status']}&order={token}", status_code=303)
 
 
+@app.post("/upi/return", include_in_schema=False)
+async def upi_return_razorpay(request: Request) -> RedirectResponse:
+    """Razorpay's checkout posts here when the buyer is done in their UPI app.
+
+    Success: razorpay_order_id, razorpay_payment_id and razorpay_signature. The signature is
+    checked, then complete_approval re-checks the mandate and captures; it asks Razorpay
+    itself, so nothing posted here is trusted for money. Failure: error[...] fields, with the
+    ids in error[metadata]; nothing was charged and the order stays waiting.
+    """
+    form = await request.form()
+    order_id = str(form.get("razorpay_order_id") or "")
+    if not order_id:
+        try:
+            order_id = str(json.loads(str(form.get("error[metadata]") or "{}")).get("order_id") or "")
+        except (ValueError, AttributeError):
+            order_id = ""
+        return RedirectResponse(f"{_home()}?payment=failed&order={quote(order_id)}", status_code=303)
+    rail = _razorpay()
+    if rail is None or not rail.verify_payment(order_id, str(form.get("razorpay_payment_id") or ""),
+                                               str(form.get("razorpay_signature") or "")):
+        log.warning("Ignored a UPI return with a missing or wrong Razorpay signature (order %s)", order_id)
+        return RedirectResponse(f"{_home()}?payment=unknown&order={quote(order_id)}", status_code=303)
+    try:
+        result = await run_in_threadpool(get_gateway().complete_approval, order_id)
+    except KeyError:
+        return RedirectResponse(f"{_home()}?payment=unknown&order={quote(order_id)}", status_code=303)
+    return RedirectResponse(f"{_home()}?payment={result['status']}&order={quote(order_id)}", status_code=303)
+
+
 @app.get("/upi/cancel", include_in_schema=False)
 def upi_cancel(token: str) -> RedirectResponse:
     with suppress(KeyError):
         get_gateway().cancel(token)
     return RedirectResponse(f"{_home()}?payment=cancelled&order={token}", status_code=303)
+
+
+def _razorpay() -> RazorpayUPI | None:
+    rail = get_gateway().rails.get("upi")
+    return rail if isinstance(rail, RazorpayUPI) else None
+
+
+@app.get("/upi/pay/{order_id}", include_in_schema=False)
+def upi_pay(order_id: str) -> Response:
+    """The UPI payment step with Razorpay (UPI_MODE=test): order details, then Razorpay's checkout."""
+    rail, gw = _razorpay(), get_gateway()
+    order = gw.ledger.get_order(order_id)
+    if rail is None or not order or order["rail"] != "upi":
+        raise HTTPException(404, "No UPI payment with this id")
+    if order["status"] != "awaiting_approval":
+        # Don't let the buyer approve a payment the gateway would refuse to capture.
+        status = "captured" if order["status"] == "captured" else "denied"
+        return RedirectResponse(f"{_home()}?payment={status}&order={quote(order_id)}", status_code=303)
+    summary = _cart_summary(order["cart_jws"])
+    payee = gw.catalog.merchants.get(str(summary.get("merchant_id", "")), {}).get("name", "The store")
+    site = rail.site_url or settings.public_base_url
+    options = {
+        "key": rail.key_id, "order_id": order_id, "amount": paise(order["amount"]), "currency": order["currency"],
+        "name": payee, "description": f"{summary['product']} × {summary['quantity']}"[:255],
+        "callback_url": f"{site}/upi/return", "redirect": True, "theme": {"color": "#6034CF"},  # the app's violet
+        # UPI only: this rail is UPI, so cards, net banking and wallets aren't offered
+        "config": {"display": {"blocks": {"upi": {"name": "Pay with UPI", "instruments": [{"method": "upi"}]}},
+                               "sequence": ["block.upi"], "preferences": {"show_default_blocks": False}}},
+    }
+    fields = {
+        "{{ORDER_ID}}": order_id, "{{PRODUCT}}": summary["product"], "{{QUANTITY}}": str(summary["quantity"]),
+        "{{PAYEE}}": payee, "{{AMOUNT}}": money_text(order["amount"], order["currency"]), "{{CURRENCY}}": order["currency"],
+        "{{CANCEL_URL}}": f"{current_store().prefix}/upi/cancel?token={quote(order_id)}",
+    }
+    html = (STATIC / "upi_checkout.html").read_text(encoding="utf-8")
+    for key, value in fields.items():
+        html = html.replace(key, htmllib.escape(str(value)))
+    # JSON inside <script>: "<" escaped so no value can close the script element
+    return HTMLResponse(html.replace("{{OPTIONS}}", json.dumps(options).replace("<", "\\u003c")))
+
+
+@app.post("/upi/webhook", include_in_schema=False)
+async def upi_webhook(request: Request) -> JSONResponse:
+    """Razorpay events (payment.authorized, order.paid, payment.captured), for buyers who approve
+    in their UPI app but never come back. 400: not genuine. Razorpay retries non-2xx answers."""
+    body = await request.body()
+    if len(body) > MAX_WEBHOOK_BYTES:
+        return JSONResponse({"error": "too large"}, status_code=413)
+    rail = _razorpay()
+    if rail is None:
+        return JSONResponse({"error": "Razorpay is not in use on this server"}, status_code=404)
+    if not rail.verify_webhook(dict(request.headers), body):
+        return JSONResponse({"error": "webhook signature not verified"}, status_code=400)
+    gw = get_gateway()
+    event_id = "rzp:" + (request.headers.get("x-razorpay-event-id") or sha256(body).hexdigest())
+    if not gw.ledger.claim_webhook(event_id):
+        return JSONResponse({"duplicate": True})
+    try:
+        result = await run_in_threadpool(gw.handle_upi_event, json.loads(body))
+    except Exception:
+        gw.ledger.forget_webhook(event_id)  # let Razorpay's retry run it again
+        raise
+    return JSONResponse(result)
 
 
 # ----------------------------------------------------------------------------- offline mock checkouts

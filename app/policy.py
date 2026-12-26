@@ -107,7 +107,7 @@ def evaluate(
     if cart.total > c.step_up_above:
         return Decision(
             "step_up",
-            [f"Purchase of {cart.total} is above the step-up threshold of {c.step_up_above}; the user must approve on PayPal."],
+            [f"Purchase of {cart.total} is above the step-up threshold of {c.step_up_above}; the user must approve the payment."],
             ["budget.step_up"],
         )
     return Decision("allow", ["Within every mandate constraint."], ["all_passed"])

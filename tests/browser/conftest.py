@@ -44,7 +44,7 @@ def _running_server(data_dir: Path, **env_extra: str) -> Iterator[str]:
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     # PUBLIC_BASE_URL: the checkout simulators' links must come back to this server
-    env = {**os.environ, "DATA_DIR": str(data_dir), "PAYPAL_MODE": "mock", "ANTHROPIC_API_KEY": "", "DEMO_MODE": "1",
+    env = {**os.environ, "DATA_DIR": str(data_dir), "PAYPAL_MODE": "mock", "UPI_MODE": "mock", "ANTHROPIC_API_KEY": "", "DEMO_MODE": "1",
            "CLEANUP_INTERVAL_SECONDS": "0", "PUBLIC_BASE_URL": base, **env_extra}
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],

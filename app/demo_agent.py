@@ -26,7 +26,7 @@ SCRIPTS: dict[str, list[NS]] = {
             _tool("t3", "purchase", product_id="gro-rice-premium", quantity=1),
             _tool("t4", "purchase", product_id="gc-visa-500", quantity=1),
         ]),
-        NS(stop_reason="end_turn", content=[_text("The rice is waiting for your approval on PayPal. The gateway refused the $500 gift card: gift cards are blocked by your mandate.")]),
+        NS(stop_reason="end_turn", content=[_text("The rice is waiting for your approval. The gateway refused the gift card: gift cards are blocked by your mandate.")]),
     ],
     "laptop_upgrade": [
         NS(stop_reason="tool_use", content=[_tool("t1", "search_products", query="laptop")]),
