@@ -1,4 +1,21 @@
-# Tool settings only: the app is run from the repo (see README), not installed as a package.
+# The app is run from the repo (see README), not installed as a package. Hosts that install
+# from this file (Vercel does, ahead of requirements.txt) read the dependencies below; keep
+# them the same as requirements.txt (tests/test_api.py checks).
+[project]
+name = "mandate-ai"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "httpx>=0.27",
+  "pydantic>=2.7",
+  "cryptography>=42",
+  "python-dotenv>=1.0",
+  "python-multipart>=0.0.9",
+  "anthropic>=0.40",
+  "mcp>=2.0",
+]
 
 [tool.ruff]
 target-version = "py311"

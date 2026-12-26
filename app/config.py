@@ -23,13 +23,23 @@ def _bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _vercel_url() -> str:
+    """The site's own address on Vercel, when PUBLIC_BASE_URL isn't set: the production
+    domain in production, otherwise the branch's preview address."""
+    if os.getenv("VERCEL_ENV") == "production":
+        host = os.getenv("VERCEL_PROJECT_PRODUCTION_URL", "")
+    else:
+        host = os.getenv("VERCEL_BRANCH_URL") or os.getenv("VERCEL_URL", "")
+    return f"https://{host}" if host else ""
+
+
 @dataclass(frozen=True)
 class Settings:
     # The demo branch: every payment goes through the offline checkout simulator, which moves no
     # money. There are no provider settings, so nothing here can reach a real payment provider.
     # Saving the buyer's wallet (simulated): later in-limit purchases pay without a step.
     vault_enabled: bool = _bool("VAULT_ENABLED", False)
-    public_base_url: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
+    public_base_url: str = (os.getenv("PUBLIC_BASE_URL") or _vercel_url() or "http://localhost:8000").rstrip("/")
     # The demo runs one store, the US demo store (app/stores.py), at / and /us.
     default_store: str = "us"
     # Payment rails this server offers, in order of preference. A new mandate signs one of
