@@ -22,6 +22,7 @@ Payments go through a payment rail: UPI or PayPal today. The product is being bu
 - [Two stores, two payment rails](#two-stores-two-payment-rails)
 - [Pay with UPI through Razorpay (test mode)](#pay-with-upi-through-razorpay-test-mode)
 - [Run against the PayPal sandbox](#run-against-the-paypal-sandbox)
+- [Where the data lives: SQLite or Postgres](#where-the-data-lives-sqlite-or-postgres)
 - [Use the live LLM agent](#use-the-live-llm-agent)
 - [Use it from any MCP client](#use-it-from-any-mcp-client)
 - [API](#api)
@@ -279,6 +280,29 @@ Set `VAULT_ENABLED=true` to save the buyer's PayPal wallet on the first approved
 
 Saving PayPal wallets has to be enabled for your sandbox app (in the app's settings, under saving payment methods). If it is not enabled, PayPal rejects the vault request. Leave `VAULT_ENABLED=false` and every purchase uses the normal approval flow.
 
+## Where the data lives: SQLite or Postgres
+
+Mandates, orders, the audit log, used nonces and the server's sealed keys are kept by [app/ledger.py](app/ledger.py) through a small storage layer ([app/db.py](app/db.py)) that runs on two databases:
+
+| `DATABASE_URL` | Database | Use it for |
+| --- | --- | --- |
+| Empty (the default) | SQLite files in `DATA_DIR` (`DATA_DIR/in` for the Indian store) | Running locally, the tests, Docker. Nothing to set up. |
+| `postgres://...` | Postgres, each store in its own schema (`store_us`, `store_in`) | Vercel, or any host with more than one server instance. |
+
+On both, a purchase's budget check and reservation run in one write transaction that holds the store's write lock, and every audit event is written after the chain's current head under the same lock. SQLite gets this from `BEGIN IMMEDIATE`; Postgres from a transaction-scoped advisory lock, which holds across every server instance using the database. The audit chain also has a unique index on each event's predecessor, so even a writer that skipped the lock could not fork it.
+
+With Postgres, `MANDATE_KEK` is required: every instance must open the stored keys with the same key, so none may make one up. The checkout simulators keep their orders in the store's schema too, so an order waiting for approval survives a restart.
+
+**On Vercel:**
+
+1. In the project, open **Storage → Create → Neon** (there is a free plan) and connect it to the project. Vercel adds `DATABASE_URL`. Put the database in the same region as the functions (US East, unless you changed it).
+2. Under **Settings → Environment Variables**, add:
+   - `MANDATE_KEK`: make one with `python -m app.keystore new-kek`. Keep a copy somewhere safe: without it the stored keys can't be opened.
+   - `CRON_SECRET`: any long random string.
+3. Redeploy. The tables are created on the first request.
+
+Vercel has no long-running process for the clean-up job, so [vercel.json](vercel.json) has Vercel Cron call `/api/cron/cleanup` once a day (the most the free plan allows). It expires orders nobody approved and settles unclear payments in every store; payments themselves are settled the moment the buyer comes back or a webhook arrives. The endpoint refuses any call without `Authorization: Bearer $CRON_SECRET`.
+
 ## Use the live LLM agent
 
 Add a key to `.env` and restart:
@@ -357,7 +381,8 @@ app/
   policy.py        Deterministic policy engine (allow / deny / step_up)
   models.py        Intent, Cart and Payment Mandates, purchase requests
   crypto.py        Ed25519 keys, did:key, compact JWS signing and verification
-  ledger.py        SQLite store: users, keys, mandates, orders, hash-chained audit log, migrations
+  db.py            Storage layer: SQLite files, or Postgres with DATABASE_URL
+  ledger.py        Users, keys, mandates, orders, hash-chained audit log, schema versions
   keystore.py      The server's signing keys, sealed at rest with AES-256-GCM
   rails/           Payment rails behind one interface
     base.py        The interface, the shared order states and errors
@@ -404,12 +429,13 @@ LICENSE            All rights reserved (see Licence)
 - The demo user's signing key is held by the server rather than the user's device, and there is one built-in agent and one merchant key per server instance. These keys are stored in the database encrypted with AES-256-GCM under `MANDATE_KEK` (see below).
 - Carts contain a single product.
 
-**Server keys at rest.** The keys the server holds are sealed in the database with a key-encryption key that is not in the database. Set `MANDATE_KEK` (make one with `python -m app.keystore new-kek`) and keep it outside the data folder. In demo mode, if it is not set, one is generated in `DATA_DIR/keys/kek`; that protects copies of the database, but not the server's disk. A missing or wrong KEK stops the app at start-up with a message saying which; it never makes new keys in place of ones it can't open. Plaintext keys from older versions (`DATA_DIR/keys/*.pem`) are moved in on first start and the files renamed to `*.pem.imported`: delete them once the app works. To change the KEK, set `MANDATE_KEK_NEW` and run `python -m app.keystore rotate` with the same `DATA_DIR` as the app, then switch `MANDATE_KEK` to the new value. It changes nothing unless every key re-seals.
+**Server keys at rest.** The keys the server holds are sealed in the database with a key-encryption key that is not in the database. Set `MANDATE_KEK` (make one with `python -m app.keystore new-kek`) and keep it outside the data folder. In demo mode, if it is not set, one is generated in `DATA_DIR/keys/kek`; that protects copies of the database, but not the server's disk. A missing or wrong KEK stops the app at start-up with a message saying which; it never makes new keys in place of ones it can't open. Plaintext keys from older versions (`DATA_DIR/keys/*.pem`) are moved in on first start and the files renamed to `*.pem.imported`: delete them once the app works. To change the KEK, set `MANDATE_KEK_NEW` and run `python -m app.keystore rotate` with the same `DATA_DIR` (or `DATABASE_URL`) as the app, then switch `MANDATE_KEK` to the new value. It re-seals every store's keys, and changes nothing unless all of them open with the current KEK.
 
 ## Testing
 
 ```bash
-pytest -q                      # crypto, policy, gateway, rails, agent loop, HTTP API
+pytest -q                      # crypto, policy, gateway, rails, agent loop, HTTP API (on SQLite)
+TEST_DATABASE_URL=postgresql://postgres:test@localhost:5433/postgres pytest -q   # the same on Postgres
 ruff check .                   # lint
 mypy                           # type check (app and redteam)
 pytest -m browser tests/browser   # the web app in a real browser (see below)
@@ -417,11 +443,13 @@ python -m redteam.run_redteam  # attack suite on both stores, writes redteam/rep
 python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs (needs ANTHROPIC_API_KEY)
 ```
 
+For the Postgres run, start one with Docker: `docker run -d --name mandate-pg -e POSTGRES_PASSWORD=test -p 5433:5432 postgres:17`. Each test gets schemas of its own, dropped afterwards. Tests in [tests/test_postgres.py](tests/test_postgres.py) run only there: two server instances racing for the last of a budget, writing the audit log at once and creating the first keys at once, and a restart keeping everything.
+
 The policy tests include a Hypothesis property test: across hundreds of random purchase sequences, approved spend never exceeds the per-purchase cap, the quantity limit or the total budget.
 
 The browser tests start the app on a free port with its own data folder, in mock mode with no model key, and drive it with Playwright: every page in light and dark mode on a desktop and a phone with no console errors, keyboard focus after navigating, filtering and closing a drawer, the mandate form's inline errors, Decline asking first, blocked attempts explained in plain words, an expired mandate, the top bar and the phone composer fitting, the mandate card keeping its light look in dark mode, a rupee purchase approved over UPI with its receipt, and the two stores keeping separate books. They use `CHROME_PATH`, the installed Chrome, or Playwright's Chromium (`python -m playwright install chromium`), and skip when there is no browser. A plain `pytest` leaves them out.
 
-CI installs from the lock files, then runs ruff, mypy, the tests and the attack suite on Python 3.11 and 3.12 for every push and pull request, and fails if any attack gets through. The red-team report is attached to each run. A second job runs the browser tests in Chromium.
+CI installs from the lock files, then runs ruff, mypy, the tests and the attack suite on Python 3.11 and 3.12 for every push and pull request (the tests a second time on Postgres 17), and fails if any attack gets through. The red-team report is attached to each run. A second job runs the browser tests in Chromium.
 
 **Dependencies.** `requirements.txt` and `requirements-dev.txt` list what the project uses directly. The `.lock` files pin every package and its hash for every platform. After changing a `.txt`, regenerate its lock with [uv](https://docs.astral.sh/uv/):
 
@@ -432,7 +460,9 @@ uv pip compile requirements-dev.txt --universal --python-version 3.11 --generate
 
 ## Deploy
 
-**Render:** `render.yaml` is included. Create a Blueprint from the repo, then set `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `ANTHROPIC_API_KEY` and `PUBLIC_BASE_URL` (your Render URL, used for PayPal redirects). The free plan's disk is temporary, so data resets on redeploy.
+**Render:** `render.yaml` is included. Create a Blueprint from the repo, then set `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `ANTHROPIC_API_KEY` and `PUBLIC_BASE_URL` (your Render URL, used for PayPal redirects). The free plan's disk is temporary, so data resets on redeploy unless `DATABASE_URL` points at a Postgres.
+
+**Vercel:** see [Where the data lives](#where-the-data-lives-sqlite-or-postgres) for the database, `MANDATE_KEK` and `CRON_SECRET`.
 
 Both install from `requirements.lock`.
 
@@ -445,7 +475,7 @@ docker run -p 8000:8000 --env-file .env -v mandate-data:/data mandate-ai
 
 ## Roadmap
 
-Done so far: payment rails, UPI through Razorpay test mode and a simulated UPI rail, stores in rupees, PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts, a searchable, exportable statement, pinned dependencies, lint and type checks, and browser tests in CI.
+Done so far: Postgres for hosted deployments (SQLite locally), payment rails, UPI through Razorpay test mode and a simulated UPI rail, stores in rupees, PayPal webhooks, expiry of stale and unclear orders, encrypted server keys, weekly and monthly budgets, changing limits as a signed new version, the approval sheet, printable receipts, a searchable, exportable statement, pinned dependencies, lint and type checks, and browser tests in CI.
 
 Next:
 
