@@ -85,7 +85,7 @@ def test_mandate_whose_issuer_is_not_its_signer_is_refused(gw, mandate):
     r = gw.purchase(gw.sign_request(mandate, "gro-coffee-500g", 1))
     claims = gw.load_intent(mandate)[0].model_dump(mode="json")
     forged = gw.user.sign({**claims, "issuer": Identity.generate("someone-else").did})
-    gw.ledger._conn.execute("UPDATE mandates SET jws = ? WHERE id = ?", (forged, mandate))
+    gw.ledger.db.execute("UPDATE mandates SET jws = ? WHERE id = ?", (forged, mandate))
 
     denied = gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
     assert denied["status"] == "denied" and denied["rules"] == ["mandate.signature"]
@@ -112,7 +112,7 @@ def test_nonces_are_scoped_to_the_agent(gw, constraints):
 def test_audit_chain_detects_tampering(gw, mandate):
     gw.purchase(gw.sign_request(mandate, "gro-rice-5kg", 1))
     assert gw.ledger.verify_chain()["valid"]
-    gw.ledger._conn.execute("UPDATE events SET payload = '{\"edited\":true}' WHERE seq = 2")
+    gw.ledger.db.execute("UPDATE events SET payload = '{\"edited\":true}' WHERE seq = 2")
     result = gw.ledger.verify_chain()
     assert not result["valid"] and result["broken_at_seq"] == 2
 

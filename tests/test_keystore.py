@@ -34,7 +34,7 @@ def write_pem(path) -> Identity:
 
 
 def sealed_rows(db) -> dict:
-    return {r["name"]: dict(r) for r in Ledger(db)._conn.execute("SELECT * FROM server_keys")}
+    return {r["name"]: dict(r) for r in Ledger(db).db.execute("SELECT * FROM server_keys")}
 
 
 # ----------------------------------------------------------------------------- sealing
@@ -50,7 +50,7 @@ def test_the_database_holds_no_private_key_in_the_clear(tmp_path):
     db = tmp_path / "m.db"
     identity = store(db).identity("user")
     raw = identity.private_bytes()
-    Ledger(db)._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    Ledger(db).db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     stored = b"".join(p.read_bytes() for p in tmp_path.iterdir() if p.is_file())
     assert raw not in stored and base64.b64encode(raw) not in stored
     assert sealed_rows(db)["user"]["kek_id"] == kek_id(KEK)
@@ -70,7 +70,7 @@ def test_an_edited_sealed_key_does_not_open(tmp_path, edit):
     keys = store(db)
     keys.identity("user")
     keys.identity("agent")
-    conn = keys.ledger._conn
+    conn = keys.ledger.db
     if edit == "flip a byte":
         sealed = bytearray(sealed_rows(db)["user"]["sealed"])
         sealed[0] ^= 1
@@ -133,7 +133,7 @@ def test_rewrap_is_all_or_nothing(tmp_path):
     keys.identity("agent")
     sealed = bytearray(sealed_rows(db)["agent"]["sealed"])
     sealed[-1] ^= 1
-    keys.ledger._conn.execute("UPDATE server_keys SET sealed = ? WHERE name = 'agent'", (bytes(sealed),))
+    keys.ledger.db.execute("UPDATE server_keys SET sealed = ? WHERE name = 'agent'", (bytes(sealed),))
     with pytest.raises(KeystoreError):
         keys.rewrap(OTHER_KEK)
     assert {r["kek_id"] for r in sealed_rows(db).values()} == {kek_id(KEK)}
@@ -364,7 +364,7 @@ def test_upgrade_keeps_the_same_keys_and_mandates(client, tmp_path):
                          user=pems["user"], agent=pems["agent"], merchant_identity=pems["merchant"])
     mandate = old.create_mandate("Kitchen restock", Constraints(per_txn_max=Decimal("60"), total_max=Decimal("120"),
                                                                 step_up_above=Decimal("40")))["mandate_id"]
-    old.ledger._conn.close()
+    old.ledger.db.close()
 
     config = client.get("/api/config").json()
     assert config["identities"] == {name: pems[name].did for name in ("user", "agent", "merchant")}

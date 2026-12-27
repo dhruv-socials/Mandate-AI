@@ -3,11 +3,12 @@
 MockRail holds the shared behaviour (idempotent create, approve, capture, durable storage);
 MockPayPal and MockUPI only differ in names, ids, currencies and their approval page.
 
-With db_path, orders live in a small SQLite file (the mock's own "provider side", separate
-from the gateway's ledger) and every call reads it fresh. Orders waiting for approval
-therefore survive a server restart, and are visible to every process sharing DATA_DIR (e.g.
-the web server and the MCP server). Without db_path, orders live in memory only, which is
-what tests and the isolated attack gateway use.
+With storage, orders live in a database table (the mock's own "provider side", apart from
+the gateway's records): a small SQLite file of its own, or a table in the store's Postgres
+schema. Every call reads it fresh, so orders waiting for approval survive a restart and are
+visible to every process or server instance sharing it (e.g. the web server and the MCP
+server). Without storage, orders live in memory only, which is what tests and the isolated
+attack gateway use.
 
 Storage failures are raised as PaymentError, so the gateway's existing error path marks the
 order failed and releases its budget instead of leaving it reserved.
@@ -15,13 +16,22 @@ order failed and releases its budget instead of leaving it reserved.
 from __future__ import annotations
 
 import json
-import sqlite3
 import threading
 import uuid
 from pathlib import Path
 
 from ..config import settings
+from ..db import Database, DatabaseError, IntegrityError, open_database
 from .base import OrderResult, PaymentError
+
+Storage = Database | Path | None  # where a store keeps its simulators' orders: a database, a data folder, or nowhere
+
+
+def mock_storage(storage: Storage, filename: str) -> Database | Path | None:
+    """A store's database as it is, or the simulator's own SQLite file in a data folder."""
+    if isinstance(storage, Path):
+        return storage / filename
+    return storage
 
 
 class MockRail:
@@ -34,28 +44,27 @@ class MockRail:
     error = PaymentError  # the provider's own error type (a PaymentError)
     table = "mock_orders"
 
-    def __init__(self, db_path: str | Path | None = None, *, site_url: str | None = None) -> None:
+    def __init__(self, storage: Database | str | Path | None = None, *, site_url: str | None = None) -> None:
+        """storage: a Database, a SQLite file path, or None (memory only)."""
         # Where the approve page is served: the store's address, e.g. {PUBLIC_BASE_URL}/in.
         # None: PUBLIC_BASE_URL, read when the order is made.
         self.site_url = site_url
         self._orders: dict[str, dict] = {}
         self._by_request: dict[str, str] = {}
         self._lock = threading.Lock()
-        self._db: sqlite3.Connection | None = None
-        if db_path is not None:
-            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-            self._db = sqlite3.connect(str(db_path), check_same_thread=False, isolation_level=None, timeout=10)
-            self._db.execute(
-                f"CREATE TABLE IF NOT EXISTS {self.table} (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, data TEXT NOT NULL)"
-            )
+        self._db: Database | None = None
+        if storage is not None:
+            self._db = storage if isinstance(storage, Database) else open_database(storage)
+            with self._db.transaction() as tx:  # under the write lock: two instances may start at once
+                tx.execute(f"CREATE TABLE IF NOT EXISTS {self.table} (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, data TEXT NOT NULL)")
 
     # ---- storage (caller holds self._lock) ---------------------------------
     def _sql(self, sql: str, args: tuple):
         try:
             return self._db.execute(sql, args)  # type: ignore[union-attr]
-        except sqlite3.IntegrityError:
+        except IntegrityError:
             raise
-        except sqlite3.Error as exc:
+        except DatabaseError as exc:
             raise self.error(f"Mock {self.label} storage error: {exc}", 503) from exc
 
     def _get(self, order_id: str) -> dict | None:
@@ -63,14 +72,14 @@ class MockRail:
             o = self._orders.get(order_id)
             return dict(o) if o else None
         row = self._sql(f"SELECT data FROM {self.table} WHERE id = ?", (order_id,)).fetchone()
-        return json.loads(row[0]) if row else None
+        return json.loads(row["data"]) if row else None
 
     def _get_by_request(self, request_id: str) -> dict | None:
         if self._db is None:
             order_id = self._by_request.get(request_id)
             return self._get(order_id) if order_id else None
         row = self._sql(f"SELECT data FROM {self.table} WHERE request_id = ?", (request_id,)).fetchone()
-        return json.loads(row[0]) if row else None
+        return json.loads(row["data"]) if row else None
 
     def _insert(self, o: dict) -> dict:
         """Store a new order; if another process stored one for this request first, return that one."""
@@ -80,7 +89,7 @@ class MockRail:
             return o
         try:
             self._sql(f"INSERT INTO {self.table} (id, request_id, data) VALUES (?,?,?)", (o["id"], o["request_id"], json.dumps(o)))
-        except sqlite3.IntegrityError:
+        except IntegrityError:
             existing = self._get_by_request(o["request_id"])
             if existing is None:
                 raise self.error(f"Mock {self.label} storage conflict", 409) from None

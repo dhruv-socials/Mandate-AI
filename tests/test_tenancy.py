@@ -13,6 +13,7 @@ from fastapi.routing import APIRoute
 import app.main
 from app.catalog import LocalCatalog
 from app.crypto import Identity, SignatureError
+from app.db import IntegrityError
 from app.gateway import DEMO_USER_ID, MandateGateway, agent_id_for
 from app.ledger import SCHEMA, Ledger
 from app.models import IntentMandate, utcnow
@@ -50,7 +51,7 @@ def add_mandate(gw: MandateGateway, owner: str, key: Identity, constraints, agen
 
 def revoke_key(gw: MandateGateway, did: str) -> None:
     """What step 6's key revocation will set; nothing in the app does it yet."""
-    gw.ledger._conn.execute("UPDATE user_keys SET revoked_at = ? WHERE did = ?", (utcnow().isoformat(), did))
+    gw.ledger.db.execute("UPDATE user_keys SET revoked_at = ? WHERE did = ?", (utcnow().isoformat(), did))
 
 
 def owner_of(gw: MandateGateway, mandate_id: str) -> tuple:
@@ -71,8 +72,8 @@ def test_web_and_mcp_servers_register_the_same_tenant_once(tmp_path):
     """Both processes build a gateway on one database at start-up."""
     keys = [Identity.generate(n) for n in ("user", "agent", "merchant")]
     first, second = gateway_on(tmp_path / "m.db", *keys), gateway_on(tmp_path / "m.db", *keys)
-    conn = second.ledger._conn
-    assert [conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("users", "user_keys", "agents")] == [1, 1, 1]
+    conn = second.ledger.db
+    assert [conn.execute(f"SELECT COUNT(*) AS n FROM {t}").fetchone()["n"] for t in ("users", "user_keys", "agents")] == [1, 1, 1]
     assert first.user_id == second.user_id == DEMO_USER_ID
 
 
@@ -84,7 +85,7 @@ def test_a_key_or_agent_belongs_to_one_user_for_good(gw):
         gw.ledger.register_agent(agent_id_for(gw.agent.did), "u_bob", gw.agent.did, "stolen", custody="external")
     with pytest.raises(ValueError):  # same key under another agent id
         gw.ledger.register_agent("ag_other", DEMO_USER_ID, gw.agent.did, "copy", custody="server")
-    with pytest.raises(sqlite3.IntegrityError):  # keys belong to a user that exists
+    with pytest.raises(IntegrityError):  # keys belong to a user that exists
         gw.ledger.register_user_key(Identity.generate("x").did, "u_nobody", "orphan", custody="device")
     assert gw.ledger.get_user_key(bob.did)["user_id"] == "u_bob"
     assert gw.ledger.get_agent(gw.agent.did)["user_id"] == DEMO_USER_ID
@@ -95,7 +96,7 @@ def test_mandate_signed_by_another_users_key_is_refused(gw, constraints):
     """The owner column alone proves nothing: the key registry must agree."""
     bob = add_user(gw, "u_bob")
     mine = add_mandate(gw, "u_bob", bob, constraints)
-    gw.ledger._conn.execute("UPDATE mandates SET user_id = ? WHERE id = ?", (DEMO_USER_ID, mine))
+    gw.ledger.db.execute("UPDATE mandates SET user_id = ? WHERE id = ?", (DEMO_USER_ID, mine))
     denied = gw.purchase(gw.sign_request(mine, "gro-rice-5kg", 1))
     assert denied["rules"] == ["mandate.signature"]
 
@@ -122,7 +123,7 @@ def test_revoked_key_stops_its_mandates_including_pending_approvals(gw, mandate)
 def test_evidence_needs_the_mandate_to_still_verify(gw, mandate):
     bob = add_user(gw, "u_bob")
     order = gw.purchase(gw.sign_request(mandate, "gro-coffee-500g", 1))["order_id"]
-    gw.ledger._conn.execute("UPDATE mandates SET user_id = 'u_bob' WHERE id = ?", (mandate,))
+    gw.ledger.db.execute("UPDATE mandates SET user_id = 'u_bob' WHERE id = ?", (mandate,))
     with pytest.raises(SignatureError, match="active key"):
         gw.evidence(order)
     assert bob  # registered, but it did not sign this mandate
@@ -132,14 +133,14 @@ def test_one_mandates_signature_under_another_id_is_refused(gw, constraints, man
     """Both are genuinely signed; the row's id must be the one inside the signature."""
     other = gw.create_mandate("Bigger budget", constraints)["mandate_id"]
     jws = gw.ledger.get_mandate(other)["jws"]
-    gw.ledger._conn.execute("UPDATE mandates SET jws = ? WHERE id = ?", (jws, mandate))
+    gw.ledger.db.execute("UPDATE mandates SET jws = ? WHERE id = ?", (jws, mandate))
     with pytest.raises(SignatureError, match="record"):
         gw.load_intent(mandate)
 
 
 @pytest.mark.parametrize("column", ["issuer_did", "agent_did"])
 def test_edited_mandate_row_is_refused(gw, mandate, column):
-    gw.ledger._conn.execute(f"UPDATE mandates SET {column} = ? WHERE id = ?", (Identity.generate("x").did, mandate))
+    gw.ledger.db.execute(f"UPDATE mandates SET {column} = ? WHERE id = ?", (Identity.generate("x").did, mandate))
     with pytest.raises(SignatureError, match="record"):
         gw.load_intent(mandate)
 
@@ -246,7 +247,7 @@ def test_an_owner_once_set_never_moves(gw, constraints, mandate):
     assert not gw.ledger.assign_owner(bobs, DEMO_USER_ID, gw.user.did, gw.agent.did)
     assert not gw.ledger.quarantine_mandate(mandate)
     assert owner_of(gw, bobs) == ("u_bob", "active") and owner_of(gw, mandate) == (DEMO_USER_ID, "active")
-    gw.ledger._conn.execute("UPDATE mandates SET user_id = NULL, status = 'quarantined' WHERE id = ?", (bobs,))
+    gw.ledger.db.execute("UPDATE mandates SET user_id = NULL, status = 'quarantined' WHERE id = ?", (bobs,))
     assert not gw.ledger.assign_owner(bobs, "u_bob", bob.did, gw.agent.did)  # quarantine is for good
 
 

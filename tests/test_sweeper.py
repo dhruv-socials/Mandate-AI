@@ -324,5 +324,5 @@ def test_old_database_gets_the_new_column(tmp_path):
     old.commit()
     old.close()
     ledger = Ledger(db)
-    assert "vault_payment" in {r["name"] for r in ledger._conn.execute("PRAGMA table_info(orders)")}
+    assert "vault_payment" in {r["name"] for r in ledger.db.execute("PRAGMA table_info(orders)")}
     Ledger(db)  # opening again is a no-op

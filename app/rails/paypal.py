@@ -20,7 +20,6 @@ import threading
 import time
 from datetime import datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -28,7 +27,7 @@ import httpx
 from ..config import settings
 from ..models import CartMandate, utcnow
 from .base import OrderResult, PaymentError
-from .mock import MockRail
+from .mock import MockRail, Storage, mock_storage
 
 
 class PayPalError(PaymentError):
@@ -294,10 +293,10 @@ class MockPayPal(MockRail):
     table = "mock_orders"
 
 
-def make_paypal(data_dir: Path | None = None, site_url: str | None = None) -> SandboxPayPal | MockPayPal:
-    """Sandbox client, or the offline mock (persisted under data_dir when given). site_url is the
-    store's address, which return and approve links point at."""
+def make_paypal(storage: Storage = None, site_url: str | None = None) -> SandboxPayPal | MockPayPal:
+    """Sandbox client, or the offline mock (kept in `storage`: the store's database, or its data
+    folder). site_url is the store's address, which return and approve links point at."""
     if settings.paypal_mode == "sandbox":
         return SandboxPayPal(settings.paypal_client_id, settings.paypal_client_secret, settings.paypal_base_url,
                              webhook_id=settings.paypal_webhook_id, site_url=site_url)
-    return MockPayPal(data_dir / "mock_paypal.db" if data_dir is not None else None, site_url=site_url)
+    return MockPayPal(mock_storage(storage, "mock_paypal.db"), site_url=site_url)
