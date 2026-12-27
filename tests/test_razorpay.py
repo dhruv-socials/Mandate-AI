@@ -21,6 +21,7 @@ from app.ledger import Ledger
 from app.models import Constraints
 from app.rails import RazorpayError, RazorpayUPI, make_upi
 from app.rails.razorpay import paise
+from tests.conftest import fresh_db
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 KEY, SECRET, HOOK_SECRET = "rzp_test_key", "test-secret", "hook-secret"
@@ -99,7 +100,7 @@ def razorpay(fake: FakeRazorpay, **kw) -> RazorpayUPI:
 
 def upi_gateway(fake: FakeRazorpay) -> MandateGateway:
     return MandateGateway(
-        ledger=Ledger(":memory:"), catalog=LocalCatalog(DATA / "catalog-in.json"),
+        ledger=Ledger(fresh_db()), catalog=LocalCatalog(DATA / "catalog-in.json"),
         user=Identity.generate("user"), agent=Identity.generate("agent"), merchant_identity=Identity.generate("merchant"),
         rails={"upi": razorpay(fake)},
     )

@@ -18,6 +18,7 @@ import app.keystore
 from app.crypto import Identity, verify_jws
 from app.keystore import KeyStore, KeystoreError, kek_id, load_kek, new_kek, parse_kek
 from app.ledger import Ledger
+from tests.conftest import sqlite_only
 
 KEK, OTHER_KEK = bytes(range(32)), bytes(range(1, 33))
 
@@ -348,6 +349,7 @@ def test_without_demo_mode_a_missing_kek_stops_the_app_at_start_up(tmp_path, mon
     assert not (tmp_path / "keys" / "kek").exists()
 
 
+@sqlite_only
 def test_upgrade_keeps_the_same_keys_and_mandates(client, tmp_path):
     """An older install: plaintext PEM keys and a mandate they signed. After the upgrade the
     keys are sealed, the PEM files renamed, and the mandate still shows and verifies."""

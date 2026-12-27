@@ -15,6 +15,17 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -34,6 +45,12 @@ jobs:
         run: mypy
 
       - name: Unit, property and API tests
+        run: pytest -q
+
+      - name: The same tests on Postgres, as Vercel runs it
+        if: matrix.python-version == '3.12'
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
         run: pytest -q
 
       - name: Red-team attack suite (fails if any attack gets through)

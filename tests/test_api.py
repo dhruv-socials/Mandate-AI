@@ -124,3 +124,35 @@ def test_pyproject_lists_the_same_dependencies_as_requirements_txt():
     required = [line.strip() for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
                 if line.strip() and not line.startswith("#")]
     assert sorted(listed) == sorted(required)
+
+
+# ----------------------------------------------------------------------------- clean-up for Vercel Cron
+@pytest.mark.parametrize("secret,header,allowed", [
+    ("", "", False),                          # no CRON_SECRET: always refused
+    ("", "Bearer ", False),
+    ("s3cret-value", "", False),
+    ("s3cret-value", "Bearer wrong", False),
+    ("s3cret-value", "Bearer s3cret-value", True),
+])
+def test_cron_cleanup_needs_the_secret(client, monkeypatch, secret, header, allowed):
+    import dataclasses
+
+    import app.main
+    monkeypatch.setattr(app.main, "settings", dataclasses.replace(app.main.settings, cron_secret=secret))
+    r = client.get("/api/cron/cleanup", headers={"Authorization": header} if header else {})
+    assert r.status_code == (200 if allowed else 403)
+    if allowed:
+        assert set(r.json()) == {"us", "in"} and "orders_expired" in r.json()["in"]
+
+
+def test_a_shared_database_without_mandate_kek_refuses_to_start(monkeypatch):
+    """With DATABASE_URL, instances can't each make up a KEK: start-up stops, before connecting."""
+    import dataclasses
+
+    import app.container
+    from app.keystore import KeystoreError
+    from app.stores import stores
+    monkeypatch.setattr(app.container, "settings", dataclasses.replace(
+        app.container.settings, database_url="postgresql://nobody@127.0.0.1:1/none", mandate_kek=""))
+    with pytest.raises(KeystoreError, match="MANDATE_KEK"):
+        app.container._build(stores()["us"])

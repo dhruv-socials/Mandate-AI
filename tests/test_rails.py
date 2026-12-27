@@ -15,13 +15,14 @@ from app.ledger import SCHEMA, Ledger
 from app.models import Constraints
 from app.money import money_text
 from app.rails import MockPayPal, MockUPI
+from tests.conftest import fresh_db
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 
 
 def rails_gateway(catalog: str = "catalog-in.json") -> MandateGateway:
     return MandateGateway(
-        ledger=Ledger(":memory:"), catalog=LocalCatalog(DATA / catalog),
+        ledger=Ledger(fresh_db()), catalog=LocalCatalog(DATA / catalog),
         user=Identity.generate("user"), agent=Identity.generate("agent"), merchant_identity=Identity.generate("merchant"),
         rails={"upi": MockUPI(), "paypal": MockPayPal()},
     )
