@@ -5,6 +5,7 @@ One server runs two stores (app/stores.py): every path works under /us (the US s
 """
 from __future__ import annotations
 
+import hmac
 import html as htmllib
 import json
 import logging
@@ -28,7 +29,7 @@ from . import attacks
 from .agent import ShoppingAgent
 from .cleanup_job import CleanupJob
 from .config import settings
-from .container import get_gateway
+from .container import close_all, get_gateway
 from .crypto import SignatureError, b64url_decode
 from .demo_agent import SCRIPTS, ScriptedClient
 from .gateway import MandateNotActive
@@ -62,6 +63,7 @@ async def lifespan(_app: FastAPI):
     finally:
         for job in jobs:
             job.stop()
+        close_all()
 
 
 class StoreRouting:
@@ -195,6 +197,21 @@ def index() -> FileResponse:
 @app.get("/healthz", include_in_schema=False)
 def healthz() -> dict:
     return {"ok": True}
+
+
+@app.get("/api/cron/cleanup", include_in_schema=False)
+def cron_cleanup(request: Request) -> dict:
+    """The clean-up job for hosts without a long-running process (Vercel Cron calls this).
+
+    Every store: expire orders nobody approved, settle unclear payments with the provider,
+    prune old nonces. Vercel sends "Authorization: Bearer $CRON_SECRET"; without CRON_SECRET
+    set, every call is refused.
+    """
+    expected = f"Bearer {settings.cron_secret}"
+    given = request.headers.get("authorization", "")
+    if not settings.cron_secret or not hmac.compare_digest(given.encode(), expected.encode()):
+        raise HTTPException(403, "Not allowed")
+    return {code: get_gateway(code).cleanup() for code in stores()}
 
 
 # ----------------------------------------------------------------------------- API

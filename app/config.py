@@ -75,6 +75,13 @@ class Settings:
     # DATA_DIR/keys/kek; without demo mode the app refuses to start.
     mandate_kek: str = os.getenv("MANDATE_KEK", "")
     data_dir: Path = Path(os.getenv("DATA_DIR", "./var"))
+    # Postgres for the records (postgres://...; Vercel's Neon integration sets it). Empty: SQLite
+    # files in DATA_DIR. With Postgres each store keeps its tables in the schema
+    # {DATABASE_SCHEMA_PREFIX}{store code}, so several deployments can share one database.
+    database_url: str = os.getenv("DATABASE_URL", "").strip()
+    database_schema_prefix: str = os.getenv("DATABASE_SCHEMA_PREFIX", "store_").strip().lower()
+    # The secret Vercel Cron sends to /api/cron/cleanup. Empty: that endpoint refuses every call.
+    cron_secret: str = os.getenv("CRON_SECRET", "").strip()
     # How often the background cleanup job runs (app/cleanup_job.py). 0 turns it off.
     cleanup_interval_seconds: float = float(os.getenv("CLEANUP_INTERVAL_SECONDS", "300"))
     # An order not approved on PayPal within this time expires and its budget is released.

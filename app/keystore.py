@@ -219,41 +219,75 @@ def main(argv: list[str]) -> int:
         print(new_kek())
         return 0
     if command == "rotate":
-        return _rotate(settings.data_dir, settings.mandate_kek, os.getenv("MANDATE_KEK_NEW", ""))
+        return _rotate(settings.data_dir, settings.mandate_kek, os.getenv("MANDATE_KEK_NEW", ""), settings.database_url)
     print(__doc__, file=sys.stderr)
     return 2
 
 
-def _rotate(data_dir: Path, current: str, new_text: str) -> int:
-    db = data_dir / "mandate.db"
+def _rotate(data_dir: Path, current: str, new_text: str, database_url: str = "") -> int:
+    """Re-seal the keys of every store (each has its own) from the current KEK to the new one.
+
+    Every store's keys are opened with the current KEK before any is written, so a wrong KEK
+    changes nothing anywhere."""
+    from .config import settings
+    from .db import open_database
+    from .stores import stores
+
     if not new_text.strip():
         print("Set MANDATE_KEK_NEW to the new KEK (make one with: python -m app.keystore new-kek).", file=sys.stderr)
         return 2
-    if not db.is_file():  # never create an empty database and report success
-        print(f"No database at {db}. Set DATA_DIR to the folder the app uses.", file=sys.stderr)
-        return 2
-    kek_file = data_dir / "keys" / "kek"
+    # (where, ledger, the KEK file demo mode may have made for it)
+    targets: list[tuple[str, Ledger, Path | None]] = []
+    if database_url:
+        probe = open_database(database_url, "public")
+        try:
+            existing = {r["schema_name"] for r in probe.execute("SELECT schema_name FROM information_schema.schemata")}
+        finally:
+            probe.close()
+        for st in stores().values():
+            schema = f"{settings.database_schema_prefix}{st.code}"
+            if schema in existing:  # never create an empty store and report success
+                targets.append((f"the database's {schema} schema", Ledger(open_database(database_url, schema)), None))
+        if not targets:
+            print(f"No store schemas ({settings.database_schema_prefix}...) in the database at DATABASE_URL. "
+                  "Is it the one the app uses?", file=sys.stderr)
+            return 2
+    else:
+        for st in stores().values():
+            folder = data_dir / st.subdir if st.subdir else data_dir
+            if (folder / "mandate.db").is_file():  # never create an empty database and report success
+                targets.append((str(folder / "mandate.db"), Ledger(folder / "mandate.db"), folder / "keys" / "kek"))
+        if not targets:
+            print(f"No database at {data_dir / 'mandate.db'}. Set DATA_DIR to the folder the app uses.", file=sys.stderr)
+            return 2
     try:
         new = parse_kek(new_text, source="MANDATE_KEK_NEW")
-        if current.strip():
-            old = parse_kek(current)
-        elif kek_file.exists():  # demo mode's generated KEK
-            old = _read_kek_file(kek_file, wait_s=0)
-            print(f"Using the demo KEK from {kek_file}. After this, MANDATE_KEK must be set: the file still "
-                  "holds the old key and no longer opens the stored keys.")
-        else:
-            print("No current KEK: set MANDATE_KEK to the key that sealed the stored keys.", file=sys.stderr)
-            return 2
-        count = KeyStore(Ledger(db), old).rewrap(new)
+        plan: list[tuple[str, KeyStore]] = []
+        for where, ledger, kek_file in targets:
+            if current.strip():
+                old = parse_kek(current)
+            elif kek_file is not None and kek_file.exists():  # demo mode's generated KEK
+                old = _read_kek_file(kek_file, wait_s=0)
+                print(f"Using the demo KEK from {kek_file}. After this, MANDATE_KEK must be set: the file still "
+                      "holds the old key and no longer opens the stored keys.")
+            else:
+                print("No current KEK: set MANDATE_KEK to the key that sealed the stored keys.", file=sys.stderr)
+                return 2
+            keys = KeyStore(ledger, old)
+            for row in ledger.db.execute("SELECT * FROM server_keys").fetchall():
+                keys._open(row)  # raises if this store's keys don't open: nothing has been written yet
+            plan.append((where, keys))
+        done = [(where, keys.rewrap(new)) for where, keys in plan]
     except KeystoreError as exc:
         print(f"Nothing was changed: {exc}", file=sys.stderr)
         return 1
+    count = sum(n for _, n in done)
     if count == 0:
-        print(f"{db} holds no sealed keys, so nothing was re-sealed. Is DATA_DIR the folder the app uses?", file=sys.stderr)
+        print(f"{', '.join(w for w, _ in done)} holds no sealed keys, so nothing was re-sealed. "
+              "Is DATA_DIR (or DATABASE_URL) the one the app uses?", file=sys.stderr)
         return 1
-    print(f"Re-sealed {count} keys in {db}. Set MANDATE_KEK to the new value before the next start.")
+    print(f"Re-sealed {count} keys in {', '.join(w for w, n in done if n)}. Set MANDATE_KEK to the new value before the next start.")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
