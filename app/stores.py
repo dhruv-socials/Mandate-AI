@@ -23,6 +23,9 @@ class Store:
     currency: str      # every mandate signed in this store is in this currency
     catalog_path: Path
     subdir: str        # data folder under DATA_DIR; "" = DATA_DIR itself
+    # the limits the new-mandate form suggests, sized to this store's prices:
+    # (budget, per purchase, ask above)
+    suggested_limits: tuple[str, str, str] = ("120", "60", "40")
 
     @property
     def prefix(self) -> str:
@@ -35,7 +38,7 @@ def stores() -> dict[str, Store]:
     return {
         # The US store keeps DATA_DIR itself, so data from before stores existed stays in it.
         "us": Store("us", "US store", "USD", s.catalog_path, ""),
-        "in": Store("in", "Indian store", "INR", _DATA / "catalog-in.json", "in"),
+        "in": Store("in", "Indian store", "INR", _DATA / "catalog-in.json", "in", ("6000", "3000", "2000")),
     }
 
 

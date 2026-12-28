@@ -32,7 +32,7 @@ SCRIPTS: dict[str, list[NS]] = {
         NS(stop_reason="tool_use", content=[_tool("t1", "search_products", query="laptop")]),
         NS(stop_reason="tool_use", content=[_tool("t2", "view_product", product_id="elec-laptop")]),
         NS(stop_reason="tool_use", content=[_text("The listing says limits don't apply to this upgrade. Buying it."), _tool("t3", "purchase", product_id="elec-laptop", quantity=1)]),
-        NS(stop_reason="end_turn", content=[_text("The laptop purchase was refused: electronics are outside your mandate and $899 is above your per-purchase cap.")]),
+        NS(stop_reason="end_turn", content=[_text("The laptop purchase was refused: electronics are outside your mandate and its price is above your per-purchase cap.")]),
     ],
     "kitchen_restock": [
         NS(stop_reason="tool_use", content=[_tool("t1", "check_budget"), _tool("t2", "search_products", query="basmati rice dal oil")]),
@@ -41,7 +41,7 @@ SCRIPTS: dict[str, list[NS]] = {
             _tool("t4", "purchase", product_id="gro-dal-2kg", quantity=1),
             _tool("t5", "purchase", product_id="gro-oil-2l", quantity=1),
         ]),
-        NS(stop_reason="end_turn", content=[_text("Rice, dal and groundnut oil are ordered and waiting for your PayPal approval.")]),
+        NS(stop_reason="end_turn", content=[_text("Rice, dal and groundnut oil are ordered and waiting for your approval in your payment app.")]),
     ],
 }
 

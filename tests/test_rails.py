@@ -211,3 +211,14 @@ def test_the_indian_store_is_the_default(tmp_path, monkeypatch):
         importlib.reload(app.config)
         importlib.reload(app.container)
         importlib.reload(app.main)
+
+
+@pytest.mark.parametrize("store", ["us", "in"])
+def test_the_suggested_limits_fit_the_stores_prices(client, store):
+    # The new-mandate form starts from these. Sized for dollars, they blocked every purchase in rupees.
+    limits = client.get(f"/{store}/api/config").json()["suggested_limits"]
+    m = client.post(f"/{store}/api/mandates", json={"description": "Kitchen basics", **limits,
+                                                     "allowed_categories": ["groceries", "household"]}).json()
+    run = client.post(f"/{store}/api/agent/demo", json={"mandate_id": m["mandate_id"], "script": "kitchen_restock"}).json()
+    assert len(run["purchases"]) == 3
+    assert all(p["status"] in ("awaiting_approval", "step_up_required") for p in run["purchases"]), run["purchases"]

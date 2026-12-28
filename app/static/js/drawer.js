@@ -158,6 +158,7 @@ export function openNewMandate(m = null) {
   const cats = state.config.categories.filter((c) => !blocked.includes(c));
   const c = m?.constraints, b = m?.budget;
   const v = (x, d) => esc(x ?? d);
+  const s = state.config.suggested_limits || { total_max: "120", per_txn_max: "60", step_up_above: "40" };
   const left = m ? daysUntil(m.valid_until) : 30, daysLeft = left >= 1 ? Math.min(365, left) : 30;
   const allowed = c ? c.allowed_categories : ["groceries", "household"];
   const period = c?.budget_period || "once";
@@ -170,10 +171,10 @@ export function openNewMandate(m = null) {
   openDrawer(m ? (isExpired(m) ? "Renew mandate" : "Change limits") : "New mandate", `<form class="form" id="mandate-form" ${m ? `data-amend="${esc(m.id)}"` : ""}>
       <label class="field">What may the agent buy?<input name="description" required minlength="3" maxlength="300" value="${v(m?.description, "Keep my kitchen stocked with groceries and household basics")}"></label>
       <div class="grid-2">
-        <label class="field">Budget<span class="money-field"><input name="total_max" type="number" min="1" step="0.01" value="${v(c?.total_max, "120")}" required></span></label>
+        <label class="field">Budget<span class="money-field"><input name="total_max" type="number" min="1" step="0.01" value="${v(c?.total_max, s.total_max)}" required></span></label>
         <label class="field">Budget refills<select name="budget_period">${Object.entries(PERIOD_LABEL).map(([k, l]) => `<option value="${k}" ${k === period ? "selected" : ""}>${l === "One budget" ? "Never: one budget" : l}</option>`).join("")}</select></label>
-        <label class="field">Per purchase<span class="money-field"><input name="per_txn_max" type="number" min="1" step="0.01" value="${v(c?.per_txn_max, "60")}" required></span></label>
-        <label class="field">Ask me above<span class="money-field"><input name="step_up_above" type="number" min="0" step="0.01" value="${v(c?.step_up_above, "40")}" required></span><small>You approve these in ${esc(railLabel(c?.payment_rail || defaultRail()))}</small></label>
+        <label class="field">Per purchase<span class="money-field"><input name="per_txn_max" type="number" min="1" step="0.01" value="${v(c?.per_txn_max, s.per_txn_max)}" required></span></label>
+        <label class="field">Ask me above<span class="money-field"><input name="step_up_above" type="number" min="0" step="0.01" value="${v(c?.step_up_above, s.step_up_above)}" required></span><small>You approve these in ${esc(railLabel(c?.payment_rail || defaultRail()))}</small></label>
         <label class="field">Max per item<input name="max_quantity_per_item" type="number" min="1" max="100" value="${v(c?.max_quantity_per_item, "5")}" required></label>
         <label class="field">Valid for (days)<input name="valid_days" type="number" min="1" max="365" value="${daysLeft}" required>${m ? "<small>From today</small>" : ""}</label>
       </div>

@@ -228,6 +228,7 @@ def config() -> dict:
         "agent_ready": bool(settings.anthropic_api_key),
         "model": settings.anthropic_model,
         "currency": store.currency,
+        "suggested_limits": dict(zip(("total_max", "per_txn_max", "step_up_above"), store.suggested_limits, strict=True)),
         "demo_mode": settings.demo_mode,
         "identities": {"user": gw.user.did, "agent": gw.agent.did, "merchant": gw.merchant.identity.did},
         "categories": sorted({p["category"] for p in gw.catalog.products.values()}),
