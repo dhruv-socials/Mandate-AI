@@ -23,6 +23,15 @@ def _bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env(name: str, default: str = "") -> str:
+    """A setting pasted into a dashboard, without the spaces or line break a copy often brings."""
+    return os.getenv(name, default).strip()
+
+
+def _mode(name: str, default: str) -> str:
+    return _env(name, default).lower()
+
+
 def _vercel_url() -> str:
     """The site's own address on Vercel, when PUBLIC_BASE_URL isn't set: the production
     domain in production, otherwise the branch's preview address."""
@@ -35,16 +44,16 @@ def _vercel_url() -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    paypal_mode: str = os.getenv("PAYPAL_MODE", "mock")  # "mock" or "sandbox"
-    paypal_client_id: str = os.getenv("PAYPAL_CLIENT_ID", "")
-    paypal_client_secret: str = os.getenv("PAYPAL_CLIENT_SECRET", "")
-    paypal_base_url: str = os.getenv("PAYPAL_BASE_URL", "https://api-m.sandbox.paypal.com")
+    paypal_mode: str = _mode("PAYPAL_MODE", "mock")  # "mock" or "sandbox"
+    paypal_client_id: str = _env("PAYPAL_CLIENT_ID")
+    paypal_client_secret: str = _env("PAYPAL_CLIENT_SECRET")
+    paypal_base_url: str = _env("PAYPAL_BASE_URL", "https://api-m.sandbox.paypal.com")
     # Id of the webhook registered for {PUBLIC_BASE_URL}/paypal/webhook. Empty = webhooks rejected.
-    paypal_webhook_id: str = os.getenv("PAYPAL_WEBHOOK_ID", "")
+    paypal_webhook_id: str = _env("PAYPAL_WEBHOOK_ID")
     # A sandbox personal (buyer) account to show on the payment step, so visitors can approve
     # without an account of their own. Shown to everyone: only ever a sandbox login.
-    paypal_sandbox_buyer_email: str = os.getenv("PAYPAL_SANDBOX_BUYER_EMAIL", "")
-    paypal_sandbox_buyer_password: str = os.getenv("PAYPAL_SANDBOX_BUYER_PASSWORD", "")
+    paypal_sandbox_buyer_email: str = _env("PAYPAL_SANDBOX_BUYER_EMAIL")
+    paypal_sandbox_buyer_password: str = _env("PAYPAL_SANDBOX_BUYER_PASSWORD")
     # Saving the buyer's PayPal wallet requires "Save payment methods" to be enabled
     # for the sandbox app. Off by default: every order then goes through PayPal approval.
     vault_enabled: bool = _bool("VAULT_ENABLED", False)
@@ -56,15 +65,15 @@ class Settings:
     # them: the first that can charge the store's currency, unless the person picks another.
     payment_rails: tuple[str, ...] = tuple(r.strip().lower() for r in os.getenv("PAYMENT_RAILS", "upi,card,paypal").split(",") if r.strip())
     # "mock": an offline UPI checkout simulator. "test": real UPI checkout through Razorpay test mode.
-    upi_mode: str = os.getenv("UPI_MODE", "mock")
+    upi_mode: str = _mode("UPI_MODE", "mock")
     # Cards through the same Razorpay account: "mock" or "test". Follows UPI_MODE unless set.
-    card_mode: str = os.getenv("CARD_MODE", os.getenv("UPI_MODE", "mock"))
+    card_mode: str = _mode("CARD_MODE", _mode("UPI_MODE", "mock"))
     # Razorpay test keys (dashboard > Account & Settings > API keys); only rzp_test_ keys are accepted.
-    razorpay_key_id: str = os.getenv("RAZORPAY_KEY_ID", "")
-    razorpay_key_secret: str = os.getenv("RAZORPAY_KEY_SECRET", "")
-    razorpay_base_url: str = os.getenv("RAZORPAY_BASE_URL", "https://api.razorpay.com")
+    razorpay_key_id: str = _env("RAZORPAY_KEY_ID")
+    razorpay_key_secret: str = _env("RAZORPAY_KEY_SECRET")
+    razorpay_base_url: str = _env("RAZORPAY_BASE_URL", "https://api.razorpay.com")
     # Secret of the webhook registered for {PUBLIC_BASE_URL}/in/upi/webhook (UPI and card events). Empty = webhooks rejected.
-    razorpay_webhook_secret: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+    razorpay_webhook_secret: str = _env("RAZORPAY_WEBHOOK_SECRET")
     brand_name: str = os.getenv("BRAND_NAME", "Mandate Demo Store")
 
     anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")

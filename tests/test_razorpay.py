@@ -442,3 +442,16 @@ def test_the_one_razorpay_webhook_also_completes_card_payments(card_site):
     import app.container
     hooks = [e for e in app.container.get_gateway("in").ledger.events(ref=order_id) if e["type"] == "payment.webhook"]
     assert [e["payload"]["rail"] for e in hooks] == ["card"]
+
+
+def test_settings_pasted_with_spaces_or_a_line_break_still_work():
+    """Dashboard values often arrive with a trailing space or newline; a key with one fails auth."""
+    import os
+    import subprocess
+    import sys
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PAYPAL_", "UPI_", "CARD_"))}
+    env.update(PAYPAL_MODE=" Sandbox\n", PAYPAL_CLIENT_ID=" AbC \n", UPI_MODE="TEST ")
+    code = "from app.config import settings as s; print(repr((s.paypal_mode, s.paypal_client_id, s.upi_mode, s.card_mode)))"
+    out = subprocess.run([sys.executable, "-c", code], env=env, cwd=Path(__file__).resolve().parent.parent,
+                         capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "('sandbox', 'AbC', 'test', 'test')"
