@@ -20,15 +20,18 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from pydantic import ValidationError
+
 from .catalog import LocalCatalog, Merchant, UnknownProduct
 from .crypto import Identity, SignatureError, canonical_json, sha256_hex, verify_jws
 from .ledger import COMMITTED_STATES, Ledger
 from .models import CartMandate, Constraints, IntentMandate, PaymentMandate, PurchaseRequest, utcnow
-from .policy import Decision, budget_window, evaluate
+from .policy import Decision, budget_window, day_window, evaluate
 from .rails import NOT_CAPTURED, OrderResult, PaymentError, PaymentRail
 
 REQUEST_MAX_AGE = timedelta(minutes=5)
 MAX_FUTURE_SKEW = timedelta(seconds=30)  # agent clocks may run slightly ahead of ours
+BLOCK_WINDOW = timedelta(hours=24)  # the circuit breaker counts blocked attempts this far back
 # A nonce seen at time T came with issued_at <= T + MAX_FUTURE_SKEW, so any replay after
 # T + MAX_FUTURE_SKEW + REQUEST_MAX_AGE is already rejected as stale. Past that the nonce
 # is dead weight. The extra margin covers small clock adjustments on this server.
@@ -225,6 +228,27 @@ class MandateGateway:
         self.ledger.append_event("mandate.revoked", {"by": self.user.did}, mandate_id)
         return {"mandate_id": mandate_id, "status": "revoked"}
 
+    def _maybe_pause(self, intent: IntentMandate, mandate_id: str, now: datetime, conn: Any) -> None:
+        """The circuit breaker: after pause_after_blocks blocked attempts within BLOCK_WINDOW, pause
+        the agent. Runs in the purchase's transaction, so parallel refusals count exactly."""
+        limit = intent.constraints.pause_after_blocks
+        if limit is None or self.ledger.is_paused(mandate_id, conn):
+            return
+        blocks = self.ledger.recent_blocks(mandate_id, now - BLOCK_WINDOW, conn)
+        if blocks >= limit:
+            self.ledger.append_event("mandate.paused", {"blocked_attempts": blocks, "limit": limit}, mandate_id)
+            log.warning("Paused the agent on mandate %s after %d blocked attempts", mandate_id, blocks)
+
+    def resume_mandate(self, mandate_id: str) -> dict:
+        """Let the agent buy again after the circuit breaker paused it. Blocked attempts before
+        this no longer count toward the next pause."""
+        if not self.ledger.get_mandate(mandate_id):
+            raise KeyError(mandate_id)
+        with self.ledger.transaction() as conn:
+            if self.ledger.is_paused(mandate_id, conn):
+                self.ledger.append_event("mandate.resumed", {"by": self.user.did}, mandate_id)
+        return {"mandate_id": mandate_id, "paused": False}
+
     def verify_mandate(self, row: dict) -> tuple[dict[str, Any], str]:
         """A stored mandate is genuine only if it is signed by an active key of its owner.
 
@@ -286,10 +310,14 @@ class MandateGateway:
         """What's left. For a weekly or monthly budget the figures cover the current period only."""
         intent, row = self.load_intent(mandate_id)
         ids = self.lineage(mandate_id)
-        start, end = budget_window(intent, utcnow())
-        committed = self.ledger.committed(ids, since=start)
+        now = utcnow()
+        start, end = budget_window(intent, now)
+        day_start, day_end = day_window(intent, now)
+        usage = self.ledger.usage(ids, period_start=start, day_start=day_start)
+        committed = usage.committed
         captured = self.ledger.captured(ids, since=start)
         total = intent.constraints.total_max
+        c = intent.constraints
         return {
             "total_max": str(total),
             "captured": str(captured),
@@ -300,6 +328,13 @@ class MandateGateway:
             "period": intent.constraints.budget_period,
             "period_start": start.isoformat() if start else None,
             "resets_at": end.isoformat() if end else None,
+            # the daily limits, category caps and circuit breaker, as they stand now
+            "purchases_today": usage.purchases_today,
+            "spent_today": str(usage.spent_today),
+            "day_resets_at": day_end.isoformat(),
+            "by_category": {k: str(v) for k, v in usage.by_category.items() if k in c.category_caps},
+            "paused": self.ledger.is_paused(mandate_id),
+            "recent_blocks": self.ledger.recent_blocks(mandate_id, now - BLOCK_WINDOW) if c.pause_after_blocks else 0,
         }
 
     # ------------------------------------------------------------------ agent side
@@ -348,6 +383,9 @@ class MandateGateway:
             return reject("mandate.unknown", f"No mandate {mandate_id}.")
         except SignatureError as exc:
             return reject("mandate.signature", f"Mandate signature invalid: {exc}")
+        except ValidationError:
+            # Signed, but with a rule this gateway doesn't understand: never skip it (fail closed).
+            return reject("mandate.unsupported", "The mandate has a rule this gateway doesn't understand, so nothing can be bought under it.")
         if row["status"] == "superseded":
             return reject("mandate.superseded", "This mandate was replaced by a newer version with different limits.")
         if row["status"] != "active":
@@ -384,6 +422,7 @@ class MandateGateway:
         # transaction, since both come from signed, unchanging records.
         versions = self.lineage(mandate_id)
         period_start, _ = budget_window(intent, now)
+        day_start, _ = day_window(intent, now)
 
         intent_hash = sha256_hex(row["jws"])
         cart_hash = sha256_hex(cart_jws)
@@ -411,12 +450,14 @@ class MandateGateway:
             if not self.ledger.use_nonce(f"{agent_did}|{req.nonce}", conn):
                 decision = Decision("deny", ["Request nonce already used (replayed request)."], ["request.replay"])
             else:
-                committed = self.ledger.committed(versions, conn, since=period_start)
-                decision = evaluate(intent, cart, committed, now)
+                usage = self.ledger.usage(versions, conn, period_start=period_start, day_start=day_start)
+                usage.paused = self.ledger.is_paused(mandate_id, conn)
+                decision = evaluate(intent, cart, usage.committed, now, usage)
             if decision.outcome == "deny":
                 self.ledger.append_event("purchase.denied", {
                     "decision": decision.to_dict(), "agent": agent_did, "cart": cart.model_dump(mode="json"),
                 }, mandate_id)
+                self._maybe_pause(intent, mandate_id, now, conn)
                 return _result("denied", reasons=decision.reasons, rules=decision.rules, amount=str(cart.total),
                                product=cart.items[0].name if cart.items else None)
             use_vault = self.vault_enabled and decision.outcome == "allow" and bool(row["vault_id"])

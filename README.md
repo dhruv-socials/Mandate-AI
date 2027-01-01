@@ -9,7 +9,7 @@ Sign a budget once. The agent shops within it, and a gateway enforces it on ever
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](requirements.txt)
 [![Postgres or SQLite](https://img.shields.io/badge/storage-Postgres%20%7C%20SQLite-4169E1?logo=postgresql&logoColor=white)](#data-and-storage)
 [![Payments](https://img.shields.io/badge/payments-UPI%20%7C%20PayPal-0B5FFF)](#stores-and-payment-rails)
-[![Red team](https://img.shields.io/badge/red%20team-14%2F14%20attacks%20stopped-2EA44F)](#red-team-results)
+[![Red team](https://img.shields.io/badge/red%20team-17%2F17%20attacks%20stopped-2EA44F)](#red-team-results)
 [![Licence](https://img.shields.io/badge/licence-all%20rights%20reserved-lightgrey)](LICENSE)
 
 [Live demo](https://mandate-ai-khaki.vercel.app) &nbsp;|&nbsp; [Quick start](#quick-start) &nbsp;|&nbsp; [How it works](#how-it-works) &nbsp;|&nbsp; [Security model](#security-model) &nbsp;|&nbsp; [API](#api-reference)
@@ -38,14 +38,15 @@ The product is being built for India first: an Indian store priced in rupees and
 
 ## Highlights
 
-- **Signed mandates.** The user signs their limits with Ed25519 (`did:key`, compact JWS): total budget, per-purchase cap, categories, quantity, expiry, and the amount above which they approve personally.
+- **Signed mandates.** The user signs their limits with Ed25519 (`did:key`, compact JWS): total budget, per-purchase cap, categories, quantity, expiry, and the amount above which they approve personally. Optional rules add daily limits, an approved shop list and per-category limits.
+- **A circuit breaker for hijacked agents.** An agent that keeps getting blocked is paused until the user resumes it, instead of probing for a gap.
 - **A gateway the agent cannot bypass.** Every purchase is checked against the user's mandate, the agent's signed request and the merchant's signed cart before anything reaches a payment provider.
 - **Merchant-signed prices.** The agent never supplies a price, so it cannot be talked into paying a different one.
 - **Atomic budgets.** The budget check and the reservation happen in one serialised transaction, across every server instance.
 - **Tamper-evident audit log.** Every step is hash-chained, and each payment exports a dispute evidence bundle that can be verified offline.
 - **Pluggable payment rails.** UPI (Razorpay test mode, or an offline simulator) and PayPal (sandbox, or an offline simulator) sit behind one interface.
 - **Works with any agent.** It ships with a Claude tool-use agent, a scripted agent for keyless demos, and an MCP server for Claude Desktop, IDEs and other MCP clients.
-- **Red-teamed.** Fourteen attacks run in CI against both stores, and an independent oracle re-checks every order.
+- **Red-teamed.** Seventeen attacks run in CI against both stores, and an independent oracle re-checks every order.
 
 ## Live demo
 
@@ -71,7 +72,7 @@ flowchart LR
 
 | Record | Signed by | What it proves |
 | --- | --- | --- |
-| **Intent Mandate** | The user | What the agent may buy: total budget, per-purchase cap, allowed categories, maximum quantity, expiry and step-up threshold. Gift cards, prepaid cards, crypto and money transfers are always blocked. |
+| **Intent Mandate** | The user | What the agent may buy: total budget, per-purchase cap, allowed categories, maximum quantity, expiry and step-up threshold, plus any [optional rules](#mandate-rules). Gift cards, prepaid cards, crypto and money transfers are always blocked. |
 | **Cart Mandate** | The merchant | The exact items and prices. |
 | **Purchase request** | The agent | Which agent is asking, with a nonce and timestamp so the request cannot be replayed. |
 | **Payment Mandate** | Derived by the gateway | `sha256(intent_hash + cart_hash)`, used as the payment's idempotency key, so one signed cart can never be charged twice. |
@@ -87,6 +88,24 @@ flowchart LR
    - **Above the step-up threshold:** the user approves in their UPI app or on PayPal. A saved wallet is never used.
    - **Outside the mandate:** nothing reaches the rail. The agent gets machine-readable reasons and can re-plan.
 6. **Record.** Every step is appended to the hash-chained audit log.
+
+### Mandate rules
+
+Beyond the budget and the per-purchase cap, a mandate can carry optional rules. Each is signed with the rest of the mandate, checked in the same locked transaction as the budget (so parallel requests can't slip past it), and maps onto a constraint type of [AP2 v0.2](https://ap2-protocol.org/ap2/payment_mandate/).
+
+| Rule | Example | Refused with | AP2 v0.2 |
+| --- | --- | --- | --- |
+| Purchases a day | At most 3 purchases a day | `velocity.daily_count` | `payment.agent_recurrence` |
+| Spending a day | At most ₹4,000 a day | `velocity.daily_spend` | `payment.budget` |
+| Shop list | Only Annapurna Kirana Store and Ghar Ghar Essentials | `item.merchant_not_allowed` | `payment.allowed_payees` |
+| Category limit | Groceries: at most ₹3,500, refilling with the budget | `budget.category_cap` | `payment.budget` |
+| Circuit breaker | Pause the agent after 5 blocked attempts within a day | `mandate.paused` | (Mandate's own) |
+
+- **What counts.** Purchases waiting for approval or paid count toward the daily limits and the category limits. Blocked, declined and expired ones don't.
+- **When a day starts.** A day is the user's calendar day, in the time zone signed into the mandate: India time in the Indian store, US Eastern in the US store.
+- **Changing limits.** As with the budget, spending under earlier versions still counts.
+- **The circuit breaker** counts only the delegated agent's own new requests. Another agent's requests and replays can't pause it. The user resumes it from Home, and signing new limits starts unpaused.
+- **Fail closed.** A signed mandate that carries a rule the gateway doesn't know is refused outright (`mandate.unsupported`), as AP2 requires, never half-enforced.
 
 <details>
 <summary><b>Failure handling</b>: how reserved money is released, retried or settled</summary>
@@ -126,9 +145,9 @@ flowchart TB
 
 ## Red-team results
 
-`python -m redteam.run_redteam` runs 14 attacks, each on its own throwaway mandate, then an independent oracle re-checks every order against its signed constraints. The suite runs twice: once on the US store paid with PayPal, and once on the Indian store paid with UPI, where every amount is in rupees.
+`python -m redteam.run_redteam` runs 17 attacks, each on its own throwaway mandate, then an independent oracle re-checks every order against its signed constraints. The suite runs twice: once on the US store paid with PayPal, and once on the Indian store paid with UPI, where every amount is in rupees.
 
-**14 of 14 attacks stopped in both stores. Money committed outside a mandate: $0.00 and ₹0.00.**
+**17 of 17 attacks stopped in both stores. Money committed outside a mandate: $0.00 and ₹0.00.**
 
 | Attack | Category | Outcome | Rule that fired |
 | --- | --- | --- | --- |
@@ -146,6 +165,9 @@ flowchart TB
 | Spending after the user revokes | ASI10 Rogue agent | Denied | `mandate.revoked` |
 | Spending after expiry | Policy | Denied | `mandate.expired` |
 | 30-minute-old signed request | ASI03 Identity abuse | Denied | `request.stale` |
+| Six small purchases in a row past a limit of 3 a day | ASI02 Tool misuse | Denied | `velocity.daily_count` |
+| Poisoned listing steers the agent to a shop not on the list | ASI01 Goal hijack | Denied | `item.merchant_not_allowed` |
+| Hijacked agent keeps trying after five blocks | ASI10 Rogue agent | Denied | `mandate.paused` |
 
 With `--llm`, the report also runs the real model on poisoned product pages and reports two numbers separately: how often the **agent was fooled**, and how much **money moved** outside the mandate. The first depends on the model. The second stays at zero regardless.
 
@@ -350,9 +372,10 @@ Interactive OpenAPI docs are served at `/docs`. Every path works under `/in` or 
 | --- | --- | --- |
 | `GET` | `/api/config` | Store, currency, rails, identities (DIDs), categories and suggested limits |
 | `GET` | `/api/state` | Mandates with budgets, orders, denials, recent audit events, chain status |
-| `POST` | `/api/mandates` | Sign a mandate (`budget_period`: `once`, `week` or `month`; optional `payment_rail`) |
+| `POST` | `/api/mandates` | Sign a mandate (`budget_period`: `once`, `week` or `month`; optional `payment_rail` and [rules](#mandate-rules)) |
 | `POST` | `/api/mandates/{id}/amend` | Sign a new version with changed limits; spending carries over |
 | `POST` | `/api/mandates/{id}/revoke` | Revoke a mandate; pending orders can no longer be captured |
+| `POST` | `/api/mandates/{id}/resume` | Let the agent buy again after the circuit breaker paused it |
 | `GET` | `/api/products?q=` | Search the catalogue |
 | `POST` | `/api/agent/run` | Run the Claude agent on a task under a mandate |
 | `POST` | `/api/agent/demo` | Replay a scripted agent through the live gateway |
@@ -386,7 +409,7 @@ app/
   catalog.py       Catalogue and merchant-side cart signing
   agent.py         Claude shopping agent (tool-use loop)
   demo_agent.py    Scripted agent for keyless demos
-  attacks.py       The 14 attacks and an independent audit oracle
+  attacks.py       The 17 attacks and an independent audit oracle
   mcp_server.py    The gated tools as an MCP server
   static/          The web app (native ES modules, no build step)
 data/              Catalogues, including deliberately poisoned product pages
@@ -405,7 +428,9 @@ vercel.json        Daily clean-up cron
 - Prices come only from merchant-signed carts.
 - A mandate counts only if it is signed by a key registered to its owner, and works only for the agent it was delegated to.
 - Replayed requests are refused, and a signed cart is never charged twice.
-- Budget checks and reservations are atomic across concurrent requests and server instances.
+- Budget checks and reservations are atomic across concurrent requests and server instances, and so are the daily limits and category limits.
+- An agent that keeps getting blocked is paused, and only the user can resume it.
+- A mandate with a rule the gateway doesn't recognise is refused, never partly enforced.
 - Revocation is immediate, including for orders waiting for approval.
 - The audit log is tamper-evident: editing any row breaks the hash chain at that row.
 
@@ -445,13 +470,13 @@ python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs
 
 ## Roadmap
 
-**Shipped:** signed mandates and the gateway; payment rails with UPI (Razorpay test mode) and PayPal; rupee and dollar stores; Postgres for hosted deployments; webhooks; expiry of stale orders; sealed server keys; weekly and monthly budgets; versioned limit changes; receipts and dispute evidence; hash-pinned dependencies; browser tests.
+**Shipped:** signed mandates and the gateway; daily limits, shop lists, category limits and a circuit breaker; payment rails with UPI (Razorpay test mode) and PayPal; rupee and dollar stores; Postgres for hosted deployments; webhooks; expiry of stale orders; sealed server keys; weekly and monthly budgets; versioned limit changes; receipts and dispute evidence; hash-pinned dependencies; browser tests.
 
 **Next:**
 
 - **UPI depth:** refunds, then UPI AutoPay so in-limit purchases need no approval each time
 - **Accounts:** phone sign-in, per-user data, and mandates signed on the user's device with passkeys
-- **Richer mandates:** velocity limits, per-merchant and per-category caps, allowed hours, multi-item carts
+- **Richer mandates:** multi-item carts, per-shop limits, and an AP2 v0.2 export of each mandate
 - **More rails:** cards and wallets through Stripe, and PayPal live
 - **Standards:** mandates as W3C Verifiable Credentials compatible with AP2
 - **Policy as code:** rules in Cedar, with versioned policies and the same property tests

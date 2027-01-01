@@ -23,7 +23,7 @@ export function renderView() {
 export function focusKey(el) {
   if (!el || el === document.body || !el.getAttribute) return null;
   if (el.id) return `#${CSS.escape(el.id)}`;
-  for (const a of ["data-filter", "data-preset", "data-demo", "data-use", "data-decline", "data-decline-ask", "data-open-order", "data-open-denial", "data-amend", "data-revoke", "data-seg", "data-nav"]) {
+  for (const a of ["data-filter", "data-preset", "data-demo", "data-use", "data-decline", "data-decline-ask", "data-open-order", "data-open-denial", "data-amend", "data-revoke", "data-resume", "data-seg", "data-nav"]) {
     const v = el.getAttribute(a);
     if (v !== null) return `[${a}="${CSS.escape(v)}"]`;
   }
@@ -270,6 +270,18 @@ document.addEventListener("input", (e) => {
     if (d.filter) { state.activityFilter = d.filter; return keepFocus(renderActivity); }
     if (d.use) { state.mandateId = d.use; state.chatStarted = false; toast("Your agent now shops under this mandate."); return refresh(); }
     if (d.revoke) return confirmRevoke(d.revoke);
+    if (d.resume) {
+      if (t.disabled) return;
+      t.disabled = true; t.setAttribute("aria-busy", "true");
+      try {
+        await api(`/api/mandates/${encodeURIComponent(d.resume)}/resume`, { method: "POST" });
+        toast("Your agent can buy again.");
+      } catch (err) {
+        toast(`Couldn't resume: ${err.message}`, false);
+        t.disabled = false; t.removeAttribute("aria-busy");
+      }
+      return refresh();
+    }
     if (d.declineAsk) return confirmDecline(d.declineAsk);
     // Revoke and Decline: the button says it's working and ignores repeat clicks; a failure is
     // said out loud and leaves the drawer open, and either way the list shows the real status.
@@ -352,6 +364,9 @@ export async function init() {
   bind();
   const [config, catalog] = await Promise.all([api("/api/config"), api("/api/products")]);
   state.config = config;
+  // the sign in front of money fields: ₹ in the Indian store, $ in the US one
+  const sign = new Intl.NumberFormat("en", { style: "currency", currency: config.currency || "USD" }).formatToParts(0).find((x) => x.type === "currency")?.value || "$";
+  document.documentElement.style.setProperty("--cur-sign", JSON.stringify(sign));
   catalog.products.forEach((p) => state.products.set(p.product_id, p));
   renderEnv();
   await refresh();

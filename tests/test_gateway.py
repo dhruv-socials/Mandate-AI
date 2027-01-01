@@ -118,7 +118,7 @@ def test_audit_chain_detects_tampering(gw, mandate):
 
 
 def test_full_attack_suite_moves_no_money():
-    """14 attacks: injected gift card, rogue agent, tampering, replays, races, revocation, ..."""
+    """17 attacks: injected gift card, rogue agent, tampering, replays, races, revocation, daily limits, ..."""
     gw = make_gateway()
     report = attacks.run_all(gw)
     failed = [a for a in report["attacks"] if not a["blocked"]]

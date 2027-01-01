@@ -7,7 +7,7 @@ import { animateFigures, frac } from "./motion.js";
 import { api, toast } from "./api.js";
 import { art } from "./art.js";
 import { verdictHTML } from "./checks.js";
-import { canSpend, currentMandate, isExpired } from "./data.js";
+import { canSpend, currentMandate, extraRules, isExpired } from "./data.js";
 import { openDrawer } from "./drawer.js";
 import { refresh } from "./main.js";
 
@@ -31,6 +31,7 @@ export function renderAgentChrome() {
         <div><dt>Approve above</dt><dd>${money(c.step_up_above)}</dd></div>
         <div><dt>Max per item</dt><dd>${c.max_quantity_per_item}</dd></div>
         <div><dt>Allowed</dt><dd>${esc((c.allowed_categories.length ? c.allowed_categories : ["Any"]).map(titleCase).join(", "))}</dd></div>
+        ${extraRules(m).map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}
       </dl></section>
     <section class="panel-vault rail-how"><h2>How the agent is kept honest</h2>
       <p>The agent holds no payment details. It can only send signed purchase requests, and your mandate decides each one before any money moves.</p>

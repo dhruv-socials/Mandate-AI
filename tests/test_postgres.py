@@ -62,6 +62,38 @@ def test_two_instances_racing_for_the_last_budget_never_overspend():
     assert a.ledger.verify_chain()["valid"]
 
 
+def test_two_instances_racing_past_the_daily_limits_and_the_circuit_breaker():
+    a, b = two_instances()
+    m = a.create_mandate("Daily", Constraints(per_txn_max=Decimal("60"), total_max=Decimal("500"), step_up_above=Decimal("60"),
+                                              allowed_categories=["groceries"], max_purchases_per_day=3))["mandate_id"]
+    results: list[dict] = []
+    lock = threading.Lock()
+
+    def buy(gw: MandateGateway, mandate: str, product: str) -> None:
+        r = gw.purchase(gw.sign_request(mandate, product, 1))
+        with lock:
+            results.append(r)
+
+    threads = [threading.Thread(target=buy, args=(a if i % 2 else b, m, "gro-dal-2kg")) for i in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sum(r["status"] not in ("denied", "error") for r in results) == 3
+    assert a.budget(m)["purchases_today"] == 3
+
+    # ten refusals at once on two instances: the breaker trips exactly once, at its limit
+    p = a.create_mandate("Breaker", Constraints(per_txn_max=Decimal("60"), total_max=Decimal("500"), step_up_above=Decimal("60"),
+                                                allowed_categories=["groceries"], pause_after_blocks=4))["mandate_id"]
+    threads = [threading.Thread(target=buy, args=(a if i % 2 else b, p, "elec-laptop")) for i in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert [e["type"] for e in a.ledger.events(mandate_id=p)].count("mandate.paused") == 1
+    assert b.budget(p)["paused"] and a.ledger.verify_chain()["valid"]
+
+
 def test_two_instances_writing_at_once_keep_one_audit_chain():
     first = fresh_db()
     writers = [Ledger(first), Ledger(fresh_db(first.schema))]

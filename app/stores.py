@@ -26,6 +26,8 @@ class Store:
     # the limits the new-mandate form suggests, sized to this store's prices:
     # (budget, per purchase, ask above)
     suggested_limits: tuple[str, str, str] = ("120", "60", "40")
+    # where a day starts and ends for the daily limits of mandates signed here
+    timezone: str = "America/New_York"
 
     @property
     def prefix(self) -> str:
@@ -38,7 +40,7 @@ def stores() -> dict[str, Store]:
     return {
         # The US store keeps DATA_DIR itself, so data from before stores existed stays in it.
         "us": Store("us", "US store", "USD", s.catalog_path, ""),
-        "in": Store("in", "Indian store", "INR", _DATA / "catalog-in.json", "in", ("6000", "3000", "2000")),
+        "in": Store("in", "Indian store", "INR", _DATA / "catalog-in.json", "in", ("6000", "3000", "2000"), "Asia/Kolkata"),
     }
 
 

@@ -159,6 +159,13 @@ export function openNewMandate(m = null) {
   const c = m?.constraints, b = m?.budget;
   const v = (x, d) => esc(x ?? d);
   const s = state.config.suggested_limits || { total_max: "120", per_txn_max: "60", step_up_above: "40" };
+  // the optional rules: a new mandate pauses the agent after 5 blocked attempts; the rest start off
+  const caps = c?.category_caps || {}, shops = c?.allowed_merchants || [];
+  const pauseAfter = m ? c.pause_after_blocks ?? "" : 5;
+  const hasRules = Boolean(c && (c.max_purchases_per_day || c.max_spend_per_day || Object.keys(caps).length || shops.length));
+  const zone = (() => {
+    try { return new Intl.DateTimeFormat("en", { timeZone: state.config.timezone, timeZoneName: "long" }).formatToParts(new Date()).find((x) => x.type === "timeZoneName")?.value; } catch { return ""; }
+  })();
   const left = m ? daysUntil(m.valid_until) : 30, daysLeft = left >= 1 ? Math.min(365, left) : 30;
   const allowed = c ? c.allowed_categories : ["groceries", "household"];
   const period = c?.budget_period || "once";
@@ -181,6 +188,23 @@ export function openNewMandate(m = null) {
       <fieldset class="field fieldset"><legend>Allowed categories</legend>
         <div class="toggles">${cats.map((x) => `<label class="toggle-chip"><input type="checkbox" name="cat" value="${x}" ${allowed.includes(x) ? "checked" : ""}><span>${esc(titleCase(x))}</span></label>`).join("")}</div></fieldset>
       <div class="never">Never allowed: ${blocked.map((x) => `<span class="chip chip-stop">${esc(titleCase(x))}</span>`).join("")}</div>
+      <details class="more-rules" ${hasRules ? "open" : ""}>
+        <summary>More rules<small>Daily limits, shops, category limits</small></summary>
+        <div class="more-rules-body">
+          <div class="grid-2">
+            <label class="field">Purchases a day<input name="max_purchases_per_day" type="number" min="1" max="100" placeholder="No limit" value="${v(c?.max_purchases_per_day, "")}"></label>
+            <label class="field">Spending a day<span class="money-field"><input name="max_spend_per_day" type="number" min="1" step="0.01" placeholder="No limit" value="${v(c?.max_spend_per_day, "")}"></span></label>
+          </div>
+          ${zone ? `<small>A day runs from midnight to midnight, ${esc(zone)}.</small>` : ""}
+          <fieldset class="field fieldset"><legend>Only these shops</legend>
+            <div class="toggles">${(state.config.merchants || []).map((x) => `<label class="toggle-chip"><input type="checkbox" name="shop" value="${esc(x.id)}" ${shops.includes(x.id) ? "checked" : ""}><span>${esc(x.name)}</span></label>`).join("")}</div>
+            <small>Pick none to allow any shop.</small></fieldset>
+          <fieldset class="field fieldset"><legend>Limit per category</legend>
+            <div class="grid-2">${cats.map((x) => `<label class="field">${esc(titleCase(x))}<span class="money-field"><input name="cap_${esc(x)}" type="number" min="1" step="0.01" placeholder="No limit" value="${v(caps[x], "")}"></span></label>`).join("")}</div>
+            <small>Counts only for the categories you allow above, and refills with the budget.</small></fieldset>
+          <label class="field">Pause the agent after<input name="pause_after_blocks" type="number" min="1" max="100" placeholder="Never" value="${esc(pauseAfter)}"><small>blocked attempts within a day. You resume it from Home.</small></label>
+        </div>
+      </details>
       ${amendNote}
     </form>`,
     `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit" form="mandate-form">${m ? `Sign version ${(m.version || 1) + 1}` : "Sign mandate"}</button>`);
@@ -199,6 +223,7 @@ export function formError(form, name, msg) {
     input.setAttribute("aria-invalid", "true");
     input.setAttribute("aria-describedby", "form-error");
     input.closest(".field").append(p);
+    input.closest("details")?.setAttribute("open", ""); // a field in a closed section can't take focus
     input.focus();
   } else form.append(p);
 }
@@ -209,6 +234,15 @@ export async function submitMandate(form) {
   const n = (k) => Number(f.get(k));
   if (n("per_txn_max") > n("total_max")) return formError(form, "per_txn_max", "Per purchase can't be more than the whole budget.");
   if (n("step_up_above") > n("per_txn_max")) return formError(form, "step_up_above", "Ask me above can't be more than the per-purchase limit.");
+  const optional = (k) => (f.get(k) === "" || f.get(k) === null ? null : f.get(k));
+  if (optional("max_spend_per_day") && n("max_spend_per_day") > n("total_max")) return formError(form, "max_spend_per_day", "Spending a day can't be more than the whole budget.");
+  const allowedCats = f.getAll("cat"), caps = {};
+  for (const cat of allowedCats) {
+    const cap = optional(`cap_${cat}`);
+    if (cap === null) continue;
+    if (Number(cap) > n("total_max")) return formError(form, `cap_${cat}`, `The limit for ${titleCase(cat)} can't be more than the whole budget.`);
+    caps[cat] = cap;
+  }
   formError(form);
   const btn = $('#drawer [type=submit][form="mandate-form"]'), label = btn?.textContent;
   form.dataset.busy = "1";
@@ -225,7 +259,12 @@ export async function submitMandate(form) {
         step_up_above: f.get("step_up_above"),
         max_quantity_per_item: Number(f.get("max_quantity_per_item")),
         valid_days: Number(f.get("valid_days")),
-        allowed_categories: f.getAll("cat"),
+        allowed_categories: allowedCats,
+        allowed_merchants: f.getAll("shop"),
+        max_purchases_per_day: optional("max_purchases_per_day") === null ? null : Number(f.get("max_purchases_per_day")),
+        max_spend_per_day: optional("max_spend_per_day"),
+        category_caps: caps,
+        pause_after_blocks: optional("pause_after_blocks") === null ? null : Number(f.get("pause_after_blocks")),
       },
     });
     state.mandateId = res.mandate_id;

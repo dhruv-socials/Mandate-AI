@@ -16,9 +16,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from .crypto import canonical_json, sha256_hex
+from .crypto import b64url_decode, canonical_json, sha256_hex
 from .db import Database, Transaction, open_database
 from .models import utcnow
+from .policy import Usage
 
 log = logging.getLogger(__name__)
 
@@ -493,6 +494,66 @@ class Ledger:
         if conn is not None:
             return self._sum(conn, mandate_ids, COMMITTED_STATES, since)
         return self._sum(self.db, mandate_ids, COMMITTED_STATES, since)
+
+    def usage(self, mandate_ids: str | Sequence[str], conn: Transaction | None = None, *,
+              period_start: datetime | None = None, day_start: datetime | None = None) -> Usage:
+        """What the policy counts: money held or spent in the budget period, purchases and spend
+        since `day_start`, and spend per category in the budget period.
+
+        Categories come from each order's merchant-signed cart, which was verified when the order
+        was made, so no column has to repeat them.
+        """
+        ids = [mandate_ids] if isinstance(mandate_ids, str) else list(mandate_ids)
+        rows = (conn or self.db).execute(
+            f"SELECT amount, created_at, cart_jws FROM orders WHERE mandate_id IN ({','.join('?' for _ in ids)}) "
+            f"AND status IN ({','.join('?' for _ in COMMITTED_STATES)})",
+            (*ids, *COMMITTED_STATES),
+        ).fetchall()
+        u = Usage()
+        for r in rows:
+            created = datetime.fromisoformat(r["created_at"])
+            amount = Decimal(r["amount"])
+            if day_start is not None and created >= day_start:
+                u.purchases_today += 1
+                u.spent_today += amount
+            if period_start is not None and created < period_start:
+                continue
+            u.committed += amount
+            for item in json.loads(b64url_decode(r["cart_jws"].split(".")[1])).get("items", []):
+                line = (Decimal(str(item["unit_price"])) * int(item["quantity"])).quantize(Decimal("0.01"))
+                u.by_category[item["category"]] = u.by_category.get(item["category"], Decimal("0.00")) + line
+        return u
+
+    # The circuit breaker. Its state is in the audit log: a mandate.paused event, then perhaps a
+    # mandate.resumed one. It belongs to one version: signing new limits starts unpaused.
+    def is_paused(self, mandate_id: str, conn: Transaction | None = None) -> bool:
+        row = (conn or self.db).execute(
+            "SELECT type FROM events WHERE mandate_id = ? AND type IN ('mandate.paused','mandate.resumed') ORDER BY seq DESC LIMIT 1",
+            (mandate_id,),
+        ).fetchone()
+        return row is not None and row["type"] == "mandate.paused"
+
+    def recent_blocks(self, mandate_id: str, since: datetime, conn: Transaction | None = None) -> int:
+        """Blocked attempts that count toward the circuit breaker: the policy's refusals of the
+        delegated agent's own, never-before-seen requests, since `since` and since the last resume.
+
+        Refusals that someone else can cause are left out, so nobody but the agent can pause it:
+        another agent's requests, replays, and anything refused before the request was known to
+        come from the delegated agent.
+        """
+        db = conn or self.db
+        # after the last resume by position in the log, not by time: clocks can give two events one time
+        resumed = db.execute("SELECT seq FROM events WHERE mandate_id = ? AND type = 'mandate.resumed' ORDER BY seq DESC LIMIT 1",
+                             (mandate_id,)).fetchone()
+        n = 0
+        for r in db.execute("SELECT ts, payload FROM events WHERE mandate_id = ? AND type = 'purchase.denied' AND seq > ?",
+                            (mandate_id, resumed["seq"] if resumed else 0)):
+            if datetime.fromisoformat(r["ts"]) < since:
+                continue
+            rules = (json.loads(r["payload"]).get("decision") or {}).get("rules")
+            if rules and not {"request.replay", "mandate.paused"} & set(rules):
+                n += 1
+        return n
 
     def captured(self, mandate_ids: str | Sequence[str], since: datetime | None = None) -> Decimal:
         return self._sum(self.db, mandate_ids, ("captured",), since)

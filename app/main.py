@@ -34,7 +34,7 @@ from .crypto import SignatureError, b64url_decode
 from .demo_agent import SCRIPTS, ScriptedClient
 from .gateway import MandateNotActive
 from .keystore import KeystoreError
-from .models import Constraints
+from .models import DEFAULT_BLOCKED_CATEGORIES, Constraints
 from .money import money_text
 from .rails import MockRail, PaymentError, RazorpayUPI, default_rail
 from .rails.razorpay import paise
@@ -118,6 +118,12 @@ class MandateIn(BaseModel):
     # How purchases are paid ("upi", "paypal"). Empty: the server's first rail for its currency;
     # when changing limits, the mandate keeps the rail it had.
     payment_rail: str | None = Field(default=None, max_length=32)
+    # The optional rules; empty means no limit. Shops are the catalogue's merchant ids.
+    allowed_merchants: list[str] = Field(default_factory=list, max_length=50)
+    max_purchases_per_day: int | None = Field(default=None, ge=1, le=100)
+    max_spend_per_day: Decimal | None = Field(default=None, gt=0)
+    category_caps: dict[str, Decimal] = Field(default_factory=dict, max_length=50)
+    pause_after_blocks: int | None = Field(default=None, ge=1, le=100)
 
 
 class AgentIn(BaseModel):
@@ -228,6 +234,8 @@ def config() -> dict:
         "agent_ready": bool(settings.anthropic_api_key),
         "model": settings.anthropic_model,
         "currency": store.currency,
+        "merchants": [{"id": m["id"], "name": m["name"]} for m in gw.catalog.merchants.values()],
+        "timezone": store.timezone,
         "suggested_limits": dict(zip(("total_max", "per_txn_max", "step_up_above"), store.suggested_limits, strict=True)),
         "demo_mode": settings.demo_mode,
         "identities": {"user": gw.user.did, "agent": gw.agent.did, "merchant": gw.merchant.identity.did},
@@ -305,6 +313,20 @@ def _constraints(body: MandateIn, keep_rail: str | None = None) -> Constraints:
         raise HTTPException(422, "The step-up threshold should not exceed the per-purchase cap.")
     if body.per_txn_max > body.total_max:
         raise HTTPException(422, "The per-purchase cap cannot exceed the total budget.")
+    merchants = gw.catalog.merchants
+    if unknown := [m for m in body.allowed_merchants if m not in merchants]:
+        raise HTTPException(422, f"Unknown shop: {', '.join(unknown)}.")
+    if body.max_spend_per_day is not None and body.max_spend_per_day > body.total_max:
+        raise HTTPException(422, "The daily spending limit cannot exceed the total budget.")
+    for category, cap in body.category_caps.items():
+        if category in DEFAULT_BLOCKED_CATEGORIES:
+            raise HTTPException(422, f"{category} is never allowed, so it can't have a cap.")
+        if body.allowed_categories and category not in body.allowed_categories:
+            raise HTTPException(422, f"{category} has a cap but isn't one of the allowed categories.")
+        if cap <= 0:
+            raise HTTPException(422, "Every category cap must be more than zero.")
+        if cap > body.total_max:
+            raise HTTPException(422, f"The cap for {category} cannot exceed the total budget.")
     return Constraints(
         currency=currency,
         per_txn_max=body.per_txn_max,
@@ -314,6 +336,12 @@ def _constraints(body: MandateIn, keep_rail: str | None = None) -> Constraints:
         max_quantity_per_item=body.max_quantity_per_item,
         budget_period=body.budget_period,
         payment_rail=rail,
+        allowed_merchants=sorted(set(body.allowed_merchants)),
+        max_purchases_per_day=body.max_purchases_per_day,
+        max_spend_per_day=body.max_spend_per_day,
+        category_caps=body.category_caps,
+        pause_after_blocks=body.pause_after_blocks,
+        timezone=current_store().timezone,
     )
 
 
@@ -335,6 +363,16 @@ def amend_mandate(mandate_id: str, body: MandateIn, user_id: str = Depends(curre
         return get_gateway().amend_mandate(mandate_id, body.description, cons, valid_days=body.valid_days)
     except MandateNotActive:
         raise HTTPException(409, "This mandate is no longer active, so its limits can't be changed.") from None
+    except KeyError:
+        raise HTTPException(404, "Mandate not found") from None
+
+
+@app.post("/api/mandates/{mandate_id}/resume")
+def resume(mandate_id: str, user_id: str = Depends(current_user)) -> dict:
+    """Let the agent buy again after repeated blocked attempts paused it."""
+    _own_mandate(user_id, mandate_id)
+    try:
+        return get_gateway().resume_mandate(mandate_id)
     except KeyError:
         raise HTTPException(404, "Mandate not found") from None
 

@@ -300,6 +300,7 @@ def test_someone_elses_mandate_or_order_is_not_found(client, bobs):
     m, o = bobs["mandate"], bobs["order"]
     calls = [
         ("post", f"/api/mandates/{m}/revoke", None),
+        ("post", f"/api/mandates/{m}/resume", None),
         ("post", "/api/agent/demo", {"mandate_id": m}),
         ("post", "/api/agent/run", {"mandate_id": m, "task": "buy rice"}),
         ("post", "/api/purchase", {"mandate_id": m, "product_id": "gro-rice-5kg"}),
@@ -328,7 +329,7 @@ def test_without_demo_mode_nobody_is_signed_in(client, monkeypatch):
     # A route that loses its current_user dependency drops out of this list.
     assert sorted(routes) == sorted([
         ("GET", "/api/state"), ("POST", "/api/mandates"), ("POST", "/api/mandates/mandate_id/revoke"),
-        ("POST", "/api/mandates/mandate_id/amend"),
+        ("POST", "/api/mandates/mandate_id/amend"), ("POST", "/api/mandates/mandate_id/resume"),
         ("POST", "/api/agent/run"), ("POST", "/api/agent/demo"), ("POST", "/api/purchase"),
         ("POST", "/api/attacks/run"), ("POST", "/api/attacks/attack_id"), ("GET", "/api/evidence/order_id"),
         ("GET", "/api/ledger/verify"), ("POST", "/api/orders/order_id/cancel"),

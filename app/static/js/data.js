@@ -113,6 +113,21 @@ export function checksFieldHTML(denials) {
   </section>`;
 }
 
+// The optional rules a mandate carries, each with how much of it is used now, as [label, value
+// HTML] pairs for a definition list. A rule the mandate doesn't set isn't listed.
+export function extraRules(m) {
+  const c = m.constraints, b = m.budget, out = [];
+  const shopName = (id) => (state.config.merchants || []).find((x) => x.id === id)?.name || id;
+  if (c.max_purchases_per_day) out.push(["Purchases a day", `${c.max_purchases_per_day}<span class="sub">${b.purchases_today || 0} made today</span>`]);
+  if (c.max_spend_per_day) out.push(["Spending a day", `${money(c.max_spend_per_day)}<span class="sub">${money(Math.max(Number(c.max_spend_per_day) - Number(b.spent_today || 0), 0))} left today</span>`]);
+  for (const [cat, cap] of Object.entries(c.category_caps || {})) {
+    out.push([`${esc(titleCase(cat))} limit`, `${money(cap)}<span class="sub">${money(Math.max(Number(cap) - Number(b.by_category?.[cat] || 0), 0))} left</span>`]);
+  }
+  if (c.allowed_merchants?.length) out.push(["Shops", esc(c.allowed_merchants.map(shopName).join(", "))]);
+  if (c.pause_after_blocks) out.push(["Pause the agent", b.paused ? "Paused now" : `After ${c.pause_after_blocks} blocked attempts in a day<span class="sub">${b.recent_blocks || 0} so far</span>`]);
+  return out;
+}
+
 // Why a purchase was blocked, in plain words, from the rules that fired and what each was
 // measured against. A rule this page has no words for keeps the server's own sentence; the
 // server's wording also stays in the evidence file.
@@ -127,6 +142,11 @@ export function plainReasons(r, c) {
     "item.quantity": c ? `It asked for ${r.quantity || "more than allowed"}, and your limit is ${c.max_quantity_per_item} of any one item.` : "It asked for more of one item than you allow.",
     "budget.per_txn": c ? `${amt} is over your ${money(c.per_txn_max)} limit for one purchase.` : `${amt} is over your limit for one purchase.`,
     "budget.total": `${amt} is more than was left in your budget.`,
+    "budget.category_cap": c?.category_caps?.[p.category] ? `${amt} is more than was left of your ${money(c.category_caps[p.category])} limit for ${cat}.` : `${amt} is more than was left of your limit for this category.`,
+    "velocity.daily_count": c?.max_purchases_per_day ? `You allow ${c.max_purchases_per_day} ${c.max_purchases_per_day === 1 ? "purchase" : "purchases"} a day, and the agent had already made ${c.max_purchases_per_day === 1 ? "it" : "them"}.` : "The agent had already made as many purchases as you allow in a day.",
+    "velocity.daily_spend": c?.max_spend_per_day ? `${amt} is more than was left of your ${money(c.max_spend_per_day)} for one day.` : `${amt} is more than was left of your spending for the day.`,
+    "mandate.paused": "Your agent was paused after repeated blocked attempts, so it can't buy anything until you resume it.",
+    "mandate.unsupported": "The mandate has a rule this version of Mandate doesn't understand, so nothing can be bought under it.",
     "mandate.revoked": "You had revoked this mandate.",
     "mandate.expired": "The mandate had expired.",
     "mandate.not_yet_valid": "The mandate hadn't started yet.",
@@ -154,8 +174,10 @@ export function nextStep(r, m) {
   const step = (text, label) => `<div class="next-step"><p>${text}</p><button class="btn btn-ghost btn-sm" data-amend="${esc(m.id)}">${label}</button></div>`;
   if (isExpired(m)) return step("Renew the mandate to let your agent shop again.", "Renew");
   if (rules.includes("item.blocked_category")) return `<div class="next-step"><p>${esc(m.constraints.blocked_categories.map(titleCase).join(", "))} are blocked on every mandate, and that can't be changed.</p></div>`;
+  if (rules.includes("mandate.paused")) return m.budget.paused ? `<div class="next-step"><p>Check what it tried, then let it buy again.</p><button class="btn btn-ghost btn-sm" data-resume="${esc(m.id)}">Resume the agent</button></div>` : "";
   if (rules.every((x) => x === "budget.total") && m.budget.resets_at) return step(`Your budget refills ${resetDay(m.budget.resets_at)}. To allow more sooner, change your limits.`, "Change limits");
-  const fixable = ["item.category_not_allowed", "item.merchant_not_allowed", "item.quantity", "budget.per_txn", "budget.total"];
+  if (rules.every((x) => x.startsWith("velocity."))) return step("Your daily limits start again at midnight. To allow more today, change your limits.", "Change limits");
+  const fixable = ["item.category_not_allowed", "item.merchant_not_allowed", "item.quantity", "budget.per_txn", "budget.total", "budget.category_cap", "velocity.daily_count", "velocity.daily_spend"];
   return rules.some((x) => fixable.includes(x)) ? step("Meant to allow it? Change your limits to sign a new version.", "Change limits") : "";
 }
 
@@ -167,6 +189,11 @@ export function shortReason(d) {
     "item.quantity": "Quantity over your limit",
     "budget.per_txn": "Over your per-purchase cap",
     "budget.total": "Over your remaining budget",
+    "budget.category_cap": "Over your limit for the category",
+    "velocity.daily_count": "Over your purchases a day",
+    "velocity.daily_spend": "Over your spending a day",
+    "item.merchant_not_allowed": "Shop not in your mandate",
+    "mandate.paused": "Agent was paused",
     "mandate.revoked": "Mandate was revoked",
     "mandate.expired": "Mandate had expired",
     "agent.not_delegated": "Unknown agent",

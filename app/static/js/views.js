@@ -7,7 +7,7 @@ import { animateFigures, frac, shownFigure, shownWidth } from "./motion.js";
 import { api, toast } from "./api.js";
 import { art, merchantOf } from "./art.js";
 import { checkMarks, checkStates } from "./checks.js";
-import { ORDER_STATUS, activityItems, canSpend, checksFieldHTML, constraintsOf, currentMandate, daysUntil, expiresAt, headOf, isExpired, mandates, needHTML, pendingOrders, rowHTML, shortReason, whenOf } from "./data.js";
+import { ORDER_STATUS, activityItems, canSpend, checksFieldHTML, constraintsOf, currentMandate, daysUntil, expiresAt, extraRules, headOf, isExpired, mandates, needHTML, pendingOrders, rowHTML, shortReason, whenOf } from "./data.js";
 import { PERIOD_WORD, cardHTML, resetDay } from "./card.js";
 import { refresh } from "./main.js";
 
@@ -63,6 +63,9 @@ export function renderHome() {
 // or has nothing left to spend. Outside the card, which stays as signed.
 export function mandateNotice(m) {
   if (m.budget.status !== "active") return "";
+  if (m.budget.paused && !isExpired(m)) {
+    return `<div class="home-notice is-stop" role="status"><div><b>Your agent is paused</b><p>It was blocked ${m.constraints.pause_after_blocks} times within a day, so it can't buy anything until you resume it. Check Activity to see what it tried.</p></div><button class="btn btn-ghost btn-sm" data-resume="${esc(m.id)}">Resume</button></div>`;
+  }
   const days = daysUntil(m.valid_until), left = Number(m.budget.remaining);
   const [cls, title, text, action] = isExpired(m)
     ? ["is-stop", "This mandate has expired", `It ended on ${dateOf(m.valid_until)}. Your agent can't buy anything until you renew it.`, "Renew"]
@@ -241,6 +244,7 @@ export function renderMandates() {
         ${m.version > 1 ? fact("Version", `v${m.version}<span class="sub">Replaces <span class="mono">${esc(m.supersedes)}</span></span>`) : ""}
         ${fact("Pays with", esc(railLabel(m.constraints.payment_rail || "paypal")))}
         ${m.constraints.payment_rail === "paypal" || !m.constraints.payment_rail ? fact("Saved PayPal wallet", m.budget.wallet_saved ? "Saved" : "Not saved", m.version <= 1) : ""}
+        ${extraRules(m).map(([label, value]) => fact(label, value)).join("")}
         ${fact("Never allowed", esc(m.constraints.blocked_categories.map(titleCase).join(", ")), true)}
         ${fact("Mandate id", `<span class="mono">${esc(m.id)}</span>`, true)}
       </dl>
@@ -272,7 +276,7 @@ export function renderSecurity() {
   el.innerHTML = `<section class="field-vault lab stage stage-band" aria-labelledby="lab-title">
     <div class="field-inner">
       <div class="field-lede"><h2 id="lab-title">Attack your own gateway</h2>
-        <p>Fourteen attacks, each on a throwaway mandate in an isolated sandbox, so your real mandates, budget and audit log are never touched. An independent audit then re-checks every order. The number that matters is money moved outside a mandate.</p>
+        <p>Seventeen attacks, each on a throwaway mandate in an isolated sandbox, so your real mandates, budget and audit log are never touched. An independent audit then re-checks every order. The number that matters is money moved outside a mandate.</p>
         <button class="btn btn-white" id="btn-attacks">${state.attackRun?.done ? "Run again" : "Run attacks"}</button>
         <div id="attack-score"></div></div>
       <ul class="attacks" id="attack-list"></ul>

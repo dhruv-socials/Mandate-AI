@@ -1070,7 +1070,7 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
 /* the attack lab sits on the stage; each attack shows which check stopped it */
 .lab { margin-top: 0; }
 .lab .field-lede p { max-width: 44ch; }
-/* the lede and its button stay in view while the fourteen attacks scroll past */
+/* the lede and its button stay in view while the seventeen attacks scroll past */
 .lab .field-lede { position: sticky; top: calc(var(--appbar) + var(--s-6)); }
 .lab .attacks { grid-column: 5 / 13; }
 .score { display: flex; flex-direction: column; gap: 2px; margin-top: var(--s-6); }
@@ -1129,7 +1129,7 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
   @keyframes tick { from { background: var(--ok-soft); } }
   @keyframes tick-bad { from { background: var(--stop-soft); } }
   /* attack lab: rows rise in with a stagger that tightens as it goes (square root of the
-     index), so all fourteen are in within a quarter of a second; a finished mark settles
+     index), so all seventeen are in within about a quarter of a second; a finished mark settles
      in from slightly small, without overshoot */
   .attacks li.enter { animation: rise 280ms var(--ease-out) both; animation-delay: calc(sqrt(var(--i)) * 68ms); }
   .a-mark.pop { animation: settle 220ms var(--ease-out); }
@@ -1236,7 +1236,7 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
 .fieldset legend { padding: 0; margin-bottom: var(--s-2); }
 .field small { font-weight: 400; color: var(--muted); font-size: var(--fs-xs); }
 .money-field { position: relative; }
-.money-field::before { content: "$"; position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.money-field::before { content: var(--cur-sign, "$"); position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--muted); }
 .money-field input { padding-left: var(--s-8); font-variant-numeric: tabular-nums; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-4); }
 .toggles { display: flex; flex-wrap: wrap; gap: var(--s-2); }
@@ -1251,6 +1251,16 @@ main { padding: 0 var(--gutter) var(--s-12); outline: none; }
   box-shadow: none;
 }
 .toggle-chip input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* the optional rules: closed until opened, or open when the mandate already uses one */
+.more-rules { border-radius: var(--r-ctl); box-shadow: inset 0 0 0 1.5px var(--line); padding: 0 var(--s-4); }
+.more-rules > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: 48px; cursor: pointer; font: 500 var(--fs-md)/1.3 var(--sans); color: var(--ink); list-style: none; }
+.more-rules > summary::-webkit-details-marker { display: none; }
+.more-rules > summary small { font-weight: 400; color: var(--muted); font-size: var(--fs-xs); }
+.more-rules > summary::after { content: ""; width: 8px; height: 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); flex: none; }
+.more-rules[open] > summary::after { transform: rotate(-135deg); }
+.more-rules > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-ctl); }
+.more-rules-body { display: flex; flex-direction: column; gap: var(--s-4); padding-bottom: var(--s-4); }
+.more-rules-body > small { color: var(--muted); font-size: var(--fs-xs); }
 .never { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; font-size: var(--fs-xs); color: var(--muted); }
 
 /* toasts stack (newest at the bottom, at most three) and drain a thin timer bar */
