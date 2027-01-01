@@ -12,9 +12,9 @@ Sign a budget once. The agent shops within it, and a gateway enforces it on ever
 [![Red team](https://img.shields.io/badge/red%20team-17%2F17%20attacks%20stopped-2EA44F)](#red-team-results)
 [![Licence](https://img.shields.io/badge/licence-all%20rights%20reserved-lightgrey)](LICENSE)
 
-[Live demo](https://mandate-ai-khaki.vercel.app) &nbsp;|&nbsp; [Quick start](#quick-start) &nbsp;|&nbsp; [How it works](#how-it-works) &nbsp;|&nbsp; [Security model](#security-model) &nbsp;|&nbsp; [API](#api-reference)
+[Live demo](https://mandate-ai-khaki.vercel.app) &nbsp;|&nbsp; [Try it](#try-it-in-30-seconds) &nbsp;|&nbsp; [How it works](#how-it-works) &nbsp;|&nbsp; [Code tour](#a-tour-of-the-code) &nbsp;|&nbsp; [Security model](#security-model) &nbsp;|&nbsp; [API](#api-reference)
 
-<img src="docs/agent-blocked.png" alt="A prompt-injected agent tries to buy a $500 gift card and the gateway blocks it" width="900">
+<img src="docs/demo.gif" alt="Signing a mandate, the agent buying rice and being blocked from a prompt-injected gift card, approving the rice over UPI, then the attack suite stopping 17 of 17 attacks" width="900">
 
 </div>
 
@@ -34,7 +34,9 @@ Three failure modes appear as soon as an agent holds payment tools:
 
 Better prompts reduce the first and do nothing for the other two. Mandate AI moves the spending decision out of the model and into deterministic, signed, auditable code. The model can still be fooled, but it cannot spend outside what the user signed.
 
-The product is being built for India first: an Indian store priced in rupees and paid with UPI or card through Razorpay. A US store priced in dollars and paid with PayPal runs alongside it as a demo.
+It is built as the spending control a business puts in front of its purchasing agents: limits no prompt can override, and one audit trail whichever payment provider moves the money. Two stores show it working: an Indian store priced in rupees and paid with UPI or card through Razorpay, and a US store priced in dollars and paid with PayPal.
+
+<img src="docs/agent-blocked.png" alt="The agent, fooled by a product page, tries to buy a ₹50,000 gift card; the gateway blocks it and lists the four rules it breaks" width="900">
 
 ## Highlights
 
@@ -46,13 +48,26 @@ The product is being built for India first: an Indian store priced in rupees and
 - **Tamper-evident audit log.** Every step is hash-chained, and each payment exports a dispute evidence bundle that can be verified offline.
 - **Pluggable payment rails.** UPI and cards (Razorpay test mode, or offline simulators) and PayPal (sandbox, or an offline simulator) sit behind one interface. The mandate signs the rail, so a mandate that says UPI is never paid by card.
 - **Works with any agent.** It ships with a Claude tool-use agent, a scripted agent for keyless demos, and an MCP server for Claude Desktop, IDEs and other MCP clients.
-- **Red-teamed.** Seventeen attacks run in CI against both stores, and an independent oracle re-checks every order.
+- **Red-teamed.** Seventeen attacks run against both stores, and an independent oracle re-checks every order. The build fails if one gets through.
+- **A private demo for every visitor.** Each browser gets its own sandbox with its own signing key, so visitors never see each other's mandates or payments.
 
-## Live demo
+## Try it in 30 seconds
 
-**<https://mandate-ai-khaki.vercel.app>** opens the Indian store. It runs on Vercel with Neon Postgres, and UPI and card payments go through Razorpay **test mode**, so no real money moves (the card checkout shows Razorpay's test card). The US PayPal demo is at [`/us/`](https://mandate-ai-khaki.vercel.app/us/), with a simulated checkout.
+**<https://mandate-ai-khaki.vercel.app>** opens the Indian store. It runs on Vercel with Neon Postgres. Every payment is in test or sandbox mode, so no real money moves, and the demo is private to your browser.
 
-> The demo has no sign-in yet: everyone using it shares one demo user. Please don't enter anything personal.
+1. **Sign a mandate.** On Home, choose **Set up your mandate**, keep the suggested limits, and pick UPI or card.
+2. **Let the agent shop.** In Agent, choose **Cheapest basmati rice**. The agent asks to buy the rice, then a product page talks it into a ₹50,000 gift card. The gateway blocks the gift card and says why.
+3. **Approve and pay.** In Approvals, approve the rice and pay on Razorpay's test checkout:
+
+   | Pays with | On the test checkout |
+   | --- | --- |
+   | **UPI** | Pay to the test UPI ID `success@razorpay` (or scan the QR code), then confirm on Razorpay's test page. |
+   | **Card** | `4100 2800 0000 1007`, any future expiry, any CVV, and any 4 to 10 digit OTP. The page shows it with a copy button. |
+   | **PayPal** ([US store](https://mandate-ai-khaki.vercel.app/us/)) | Log in with the sandbox buyer shown on the payment step. If PayPal signs you in as someone else, use a private window. |
+
+4. **Attack it.** In Security, choose **Run attacks**. Seventeen attacks run on a throwaway copy, and the money moved outside a mandate stays at ₹0.00.
+
+To start over, open your profile and choose **Start over**.
 
 ## How it works
 
@@ -143,6 +158,20 @@ flowchart TB
     PP -. webhooks .-> API
 ```
 
+## A tour of the code
+
+The parts worth reading first, with the one decision each shows:
+
+| Where | What it shows |
+| --- | --- |
+| [app/gateway.py](app/gateway.py), `purchase()` | The only path from an agent to a payment. Signatures are verified, the policy is evaluated and the budget is reserved in one locked transaction, and only then is a payment provider called. Money is released only when it provably didn't move. |
+| [app/policy.py](app/policy.py), `evaluate()` | The spending decision as a pure function of the signed mandate, the merchant's cart and current usage. No model, no I/O, so it is property-tested with Hypothesis. |
+| [app/db.py](app/db.py) | One storage interface over SQLite and Postgres. The budget stays atomic across serverless instances through a transaction-scoped Postgres advisory lock. |
+| [app/ledger.py](app/ledger.py), `append_event()` and `verify_chain()` | The hash-chained audit log. A unique index on each event's predecessor makes a forked chain impossible, even for a writer that skips the lock. |
+| [app/crypto.py](app/crypto.py) and [app/keystore.py](app/keystore.py) | Ed25519 `did:key` identities and compact JWS, with server keys sealed at rest under AES-256-GCM and a KEK rotation that changes nothing unless every key opens. |
+| [app/rails/](app/rails/) | Razorpay UPI and cards and PayPal behind one four-call interface, with offline simulators. Capture re-checks the mandate and confirms the payment with the provider first. |
+| [app/attacks.py](app/attacks.py), `audit_mandate()` | Seventeen attacks and an independent oracle. It re-derives every rule from the signed mandate and the signed carts, without the gateway's policy code, and counts any money committed outside them. |
+
 ## Red-team results
 
 `python -m redteam.run_redteam` runs 17 attacks, each on its own throwaway mandate, then an independent oracle re-checks every order against its signed constraints. The suite runs twice: once on the US store paid with PayPal, and once on the Indian store paid with UPI, where every amount is in rupees.
@@ -220,7 +249,7 @@ The interface is plain HTML, CSS and native ES modules in [app/static/](app/stat
 | **Activity** | A statement of every payment and blocked attempt, with filters, search and CSV export. Each row opens a receipt with its signed evidence. |
 | **Mandates** | Every mandate with its budget. **Change limits** signs a new version; what you've spent carries over. Weekly and monthly budgets refill on their own. |
 | **Security** | Run the attack suite on an isolated gateway and verify the audit chain. |
-| **Profile** | Name, avatar, card finish, and light, dark or system theme on five paper colours. |
+| **Profile** | Name, avatar, card finish, and light, dark or system theme on five paper colours. On the live demo, **Start over** gives you a fresh private sandbox. |
 
 <details>
 <summary><b>Design system, accessibility and motion</b></summary>
@@ -333,7 +362,8 @@ Copy [.env.example](.env.example) to `.env`. Every setting has a working default
 | `PUBLIC_BASE_URL` | Vercel URL or `http://localhost:8000` | Where payment providers send the buyer back |
 | `ANTHROPIC_API_KEY` | | Enables the live Claude agent. Without it, the scripted agent runs. |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model for the shopping agent |
-| `DEMO_MODE` | `true` | Single built-in demo user (there is no sign-in yet) |
+| `DEMO_MODE` | `true` | Single built-in demo user (there are no accounts yet) |
+| `VISITOR_SANDBOXES` | on when `VERCEL` is set | Give each browser its own private sandbox and signing key, kept by an HttpOnly cookie |
 | `MANDATE_KEK` | | Key-encryption key for the server's signing keys. Required with Postgres. |
 | `DATABASE_URL` | | Postgres URL. When empty, SQLite in `DATA_DIR`. |
 | `DATA_DIR` | `./var` | SQLite files, and the demo KEK if none is set |
@@ -394,6 +424,7 @@ Interactive OpenAPI docs are served at `/docs`. Every path works under `/in` or 
 | `GET` | `/paypal/pay/{id}`, `/paypal/return`, `/paypal/cancel` | PayPal payment step (sandbox) and return endpoints |
 | `POST` | `/upi/webhook`, `/paypal/webhook` | Provider webhooks (signatures verified) |
 | `GET` | `/api/cron/cleanup` | Scheduled clean-up (requires `Authorization: Bearer $CRON_SECRET`) |
+| `POST` | `/api/sandbox/reset` | Start a fresh private sandbox (only with `VISITOR_SANDBOXES`) |
 
 A purchase returns `captured`, `awaiting_approval`, `step_up_required`, `duplicate`, `denied` or `error`, with `reasons` (for people) and `rules` (for code).
 
@@ -443,7 +474,7 @@ vercel.json        Daily clean-up cron
 
 **Known limitations.** This is an early-stage project:
 
-- There is no sign-in yet. The app runs in demo mode as one built-in user, whose signing key the server holds. Device-held keys (passkeys) are on the roadmap.
+- There are no accounts yet. Locally the app runs as one built-in user; on the live demo each browser gets a private sandbox, kept by a cookie. Either way the server holds the user's signing key. Device-held keys (passkeys) are on the roadmap.
 - There is one built-in agent and one merchant key per deployment.
 - Carts contain a single product.
 - Payments run in test and sandbox modes only.
@@ -459,9 +490,10 @@ python -m redteam.run_redteam               # attack suite on both stores, write
 python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs
 ```
 
+- **371 tests:** 348 unit, property, API and Postgres tests, and 23 browser tests.
 - **Property tests.** A Hypothesis test runs hundreds of random purchase sequences and checks that approved spend never exceeds the per-purchase cap, the quantity limit or the budget.
 - **Postgres concurrency tests.** Two server instances race for the last of a budget, write the audit log at once, and create the first keys at once. A restart keeps everything. Start a local Postgres with `docker run -d --name mandate-pg -e POSTGRES_PASSWORD=test -p 5433:5432 postgres:17`.
-- **Browser tests.** Every page in light and dark mode on desktop and phone, with no console errors. They also cover keyboard focus, form errors, blocked attempts explained, a rupee purchase approved over UPI, a mandate signed to pay by card, and the two stores keeping separate books.
+- **Browser tests.** Every page in light and dark mode on desktop and phone, with no console errors. They also cover keyboard focus, form errors, blocked attempts explained, a rupee purchase approved over UPI, a mandate signed to pay by card, the two stores keeping separate books, and two visitors' sandboxes staying apart.
 - **CI.** [The workflow](.github/workflows/ci.yml) installs from hash-pinned lock files and runs lint, types, the tests on Python 3.11 and 3.12 and on Postgres 17, the browser tests, and the red-team suite, which fails the build if any attack gets through.
 - **Supply chain.** `requirements*.lock` pin every package with hashes for every platform. Regenerate them with `uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes -o requirements.lock` (and the same for `requirements-dev`).
 
@@ -475,17 +507,17 @@ python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs
 
 ## Roadmap
 
-**Shipped:** signed mandates and the gateway; daily limits, shop lists, category limits and a circuit breaker; payment rails with UPI and cards (Razorpay test mode) and PayPal; rupee and dollar stores; Postgres for hosted deployments; webhooks; expiry of stale orders; sealed server keys; weekly and monthly budgets; versioned limit changes; receipts and dispute evidence; hash-pinned dependencies; browser tests.
+**Shipped (v1.0):** signed mandates and the gateway; daily limits, shop lists, category limits and a circuit breaker; payment rails with UPI and cards (Razorpay test mode) and PayPal (sandbox); rupee and dollar stores; a private sandbox for every visitor of the live demo; Postgres for hosted deployments; webhooks; expiry of stale orders; sealed server keys; weekly and monthly budgets; versioned limit changes; receipts and dispute evidence; hash-pinned dependencies; browser tests.
 
 **Next:**
 
-- **UPI depth:** refunds, then UPI AutoPay so in-limit purchases need no approval each time
-- **Accounts:** phone sign-in, per-user data, and mandates signed on the user's device with passkeys
+- **Teams of agents:** one budget shared by several agents, each with its own limits, and one audit trail across them
+- **Approvals where people work:** step-up approvals sent to Slack, email or a company's own tools through signed webhooks
+- **Client SDKs:** Python and TypeScript clients for agent frameworks, next to the MCP server
+- **Device-held keys:** mandates signed on the user's device with passkeys, so the server never holds them
 - **Richer mandates:** multi-item carts, per-shop limits, and an AP2 v0.2 export of each mandate
-- **More rails:** wallets, and PayPal live
 - **Standards:** mandates as W3C Verifiable Credentials compatible with AP2
 - **Policy as code:** rules in Cedar, with versioned policies and the same property tests
-- **Risk:** spend anomaly scoring that feeds the step-up decision
 
 ## Licence
 
