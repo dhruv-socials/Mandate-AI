@@ -7,7 +7,7 @@ import { animateFigures, frac, shownFigure, shownWidth } from "./motion.js";
 import { api, toast } from "./api.js";
 import { art, merchantOf } from "./art.js";
 import { checkMarks, checkStates } from "./checks.js";
-import { ORDER_STATUS, activityItems, canSpend, checksFieldHTML, constraintsOf, currentMandate, daysUntil, expiresAt, extraRules, headOf, isExpired, mandates, needHTML, pendingOrders, rowHTML, shortReason, whenOf } from "./data.js";
+import { ORDER_STATUS, activityItems, canSpend, checksFieldHTML, constraintsOf, currentMandate, daysUntil, expiresAt, extraRules, headOf, isExpired, mandates, needHTML, pendingOrders, rowHTML, shortReason, userKey, whenOf } from "./data.js";
 import { PERIOD_WORD, cardHTML, resetDay } from "./card.js";
 import { refresh } from "./main.js";
 
@@ -19,7 +19,8 @@ export function renderHome() {
     el.innerHTML = `<div class="card onboard">
       <div><h2>Let an AI agent shop for you, on a budget it can't break.</h2>
         <p>You sign your limits once. The agent searches, compares and asks to buy. Every purchase is checked against your signature before any money moves.</p>
-        <button class="btn btn-primary" data-new-mandate>${icon("plus")}Set up your mandate</button></div>
+        <button class="btn btn-primary" data-new-mandate>${icon("plus")}Set up your mandate</button>
+        <p class="onboard-note">${state.config.private_sandbox ? "This demo is private to your browser. " : ""}Payments run in test mode, so no real money moves.</p></div>
       <ol class="steps">
         <li><div><b>Set your limits</b><span>Total budget, per-purchase cap, categories, and when you want to approve.</span></div></li>
         <li><div><b>Your agent shops</b><span>It finds what you asked for and requests the purchase.</span></div></li>
@@ -237,7 +238,7 @@ export function renderMandates() {
     <section class="record" aria-labelledby="record-title">
       <div class="sec-head"><h2 id="record-title">The signed record</h2></div>
       <dl class="facts">
-        ${fact("Signed by", `You<span class="mono">${esc(shortDid(ids.user))}</span>`)}
+        ${fact("Signed by", `You<span class="mono">${esc(shortDid(m.issuer || ids.user))}</span>`)}
         ${fact("Delegated to", `Shopping agent<span class="mono">${esc(shortDid(m.agent))}</span>`)}
         ${fact("Budget", `${money(m.constraints.total_max)}${m.budget.period === "once" ? " in total" : m.budget.period === "week" ? " every week" : " every month"}${m.budget.resets_at ? `<span class="sub">Refills ${resetDay(m.budget.resets_at)}</span>` : ""}`)}
         ${fact(expired ? "Expired on" : "Valid until", dateOf(m.valid_until))}
@@ -291,7 +292,7 @@ export function renderSecurity() {
       </section>
       <section class="ids-panel" aria-labelledby="keys-title">
         <div class="sec-head"><h2 id="keys-title">Keys</h2></div>
-        <div class="ids">${[["You", "Sign mandates", ids.user, "key"], ["Shopping agent", "Signs purchase requests", ids.agent, "agent"], ["Merchant", "Signs carts and prices", ids.merchant, "store"]]
+        <div class="ids">${[["You", "Sign mandates", userKey() || "Made when you sign your first mandate", "key"], ["Shopping agent", "Signs purchase requests", ids.agent, "agent"], ["Merchant", "Signs carts and prices", ids.merchant, "store"]]
           .map(([who, role, did, ic]) => `<div class="id-row"><span class="id-icon">${icon(ic)}</span>
             <div class="id-text"><b>${who}</b><span class="id-role">${role}</span><span class="mono">${esc(did)}</span></div>
             <button class="btn btn-ghost btn-sm" data-copy="${esc(did)}" aria-label="Copy ${who} key id">${icon("copy")}</button></div>`).join("")}</div>

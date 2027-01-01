@@ -297,6 +297,12 @@ export function confirmDecline(orderId) {
     `<button class="btn btn-ghost" data-close>Keep it</button><button class="btn btn-danger" data-decline="${esc(orderId)}">Decline</button>`);
 }
 
+export function confirmReset() {
+  openDrawer("Start over?", `<p>You get an empty demo: no mandates, purchases or blocked attempts, and a new signing key when you sign again.</p>
+    <p class="callout">This demo can't be reopened afterwards. Test payments already made stay in the audit log.</p>`,
+    `<button class="btn btn-ghost" data-close>Keep this demo</button><button class="btn btn-danger" data-reset-confirm>Start over</button>`);
+}
+
 export function confirmRevoke(id) {
   openDrawer("Revoke this mandate?", `<p>Your agent won't be able to spend under it again, and any purchase still waiting for approval can no longer be paid.</p>
     <p class="callout">Payments already made are not affected.</p>`,

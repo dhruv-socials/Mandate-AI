@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import threading
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
@@ -28,6 +30,9 @@ from .ledger import COMMITTED_STATES, Ledger
 from .models import CartMandate, Constraints, IntentMandate, PaymentMandate, PurchaseRequest, utcnow
 from .policy import Decision, budget_window, day_window, evaluate
 from .rails import NOT_CAPTURED, OrderResult, PaymentError, PaymentRail
+
+if TYPE_CHECKING:
+    from .keystore import KeyStore
 
 REQUEST_MAX_AGE = timedelta(minutes=5)
 MAX_FUTURE_SKEW = timedelta(seconds=30)  # agent clocks may run slightly ahead of ours
@@ -59,6 +64,9 @@ log = logging.getLogger(__name__)
 
 # The one user that exists until accounts do (roadmap step 4). The server holds its key.
 DEMO_USER_ID = "u_demo"
+# A visitor of the public demo: "v_" + the 32 hex digits of their browser's private id. Each has
+# a key of their own (server-held, sealed like the others), so their mandates are theirs alone.
+VISITOR_USER = re.compile(r"v_[0-9a-f]{32}")
 
 
 def agent_id_for(did: str) -> str:
@@ -117,9 +125,11 @@ class MandateGateway:
         *,
         rails: Mapping[str, PaymentRail] | None = None,
         paypal: PaymentRail | None = None,
+        keys: KeyStore | None = None,
     ):
         """rails: the payment rails offered, in order of preference (app/rails.make_rails).
-        paypal: shorthand for rails={"paypal": paypal}, as older callers and tests pass it."""
+        paypal: shorthand for rails={"paypal": paypal}, as older callers and tests pass it.
+        keys: where visitors' keys are made and kept; without it only the demo user can sign."""
         if rails is None:
             if paypal is None:
                 raise ValueError("MandateGateway needs at least one payment rail")
@@ -132,6 +142,9 @@ class MandateGateway:
         self.merchant = Merchant(catalog, merchant_identity)
         self.vault_enabled = vault_enabled
         self.approval_timeout = approval_timeout
+        self.keys = keys
+        self._signers: dict[str, Identity] = {}
+        self._signers_lock = threading.Lock()
         # The server-held user and agent keys belong to the built-in demo user. Registering
         # is idempotent, so the web server and the MCP server can both do it at start-up.
         self.user_id = DEMO_USER_ID
@@ -159,12 +172,35 @@ class MandateGateway:
         return rail
 
     # ------------------------------------------------------------------ mandates
+    def signer_for(self, user_id: str) -> Identity:
+        """The key that signs `user_id`'s mandates: the demo user's, or a visitor's own. A
+        visitor's key is made, sealed and registered to them the first time they sign, so
+        someone who only looks around leaves nothing behind."""
+        if user_id == self.user_id:
+            return self.user
+        if not VISITOR_USER.fullmatch(user_id) or self.keys is None:
+            raise KeyError(f"no signing key for {user_id}")
+        with self._signers_lock:
+            if (cached := self._signers.get(user_id)) is not None:
+                return cached
+        identity = self.keys.identity(f"visitor:{user_id[2:]}")
+        self.ledger.ensure_user(user_id, "Demo visitor", is_demo=True)
+        self.ledger.register_user_key(identity.did, user_id, "Server-held visitor key", custody="server")
+        with self._signers_lock:
+            if len(self._signers) >= 2000:  # a small cache; a miss only costs one database read
+                self._signers.clear()
+            self._signers[user_id] = identity
+        return identity
+
     def create_mandate(self, description: str, constraints: Constraints, valid_days: int = 30, agent_did: str | None = None,
-                       *, supersedes: str | None = None, valid_from: datetime | None = None) -> dict:
+                       *, supersedes: str | None = None, valid_from: datetime | None = None, user_id: str | None = None) -> dict:
+        """Sign a mandate with the key of `user_id` (default: the demo user), who then owns it."""
+        owner = user_id or self.user_id
+        signer = self.signer_for(owner)
         now = utcnow()
         intent = IntentMandate(
             id="im_" + uuid.uuid4().hex[:16],
-            issuer=self.user.did,
+            issuer=signer.did,
             agent=agent_did or self.agent.did,
             description=description,
             constraints=constraints,
@@ -172,8 +208,8 @@ class MandateGateway:
             valid_until=now + timedelta(days=valid_days),
             supersedes=supersedes,
         )
-        jws = self.user.sign(intent.model_dump(mode="json"))
-        self.ledger.save_mandate(intent.id, jws, user_id=self.user_id, issuer_did=intent.issuer, agent_did=intent.agent)
+        jws = signer.sign(intent.model_dump(mode="json"))
+        self.ledger.save_mandate(intent.id, jws, user_id=owner, issuer_did=intent.issuer, agent_did=intent.agent)
         self.ledger.append_event("mandate.signed", {"intent": intent.model_dump(mode="json"), "intent_hash": sha256_hex(jws)}, intent.id)
         return {"mandate_id": intent.id, "jws": jws, "intent": intent.model_dump(mode="json")}
 
@@ -186,12 +222,12 @@ class MandateGateway:
         for approval under the old version are cancelled, since they were checked against limits
         that no longer apply.
         """
-        old, _ = self.load_intent(mandate_id)
+        old, row = self.load_intent(mandate_id)
         if not self.ledger.transition_mandate(mandate_id, "active", "superseded"):
             raise MandateNotActive(mandate_id)
         try:
             new = self.create_mandate(description, constraints, valid_days, agent_did=old.agent,
-                                      supersedes=mandate_id, valid_from=old.valid_from)
+                                      supersedes=mandate_id, valid_from=old.valid_from, user_id=row["user_id"])
         except Exception:
             self.ledger.transition_mandate(mandate_id, "superseded", "active")
             raise
@@ -225,7 +261,7 @@ class MandateGateway:
         if not row:
             raise KeyError(mandate_id)
         self.ledger.set_mandate_status(mandate_id, "revoked")
-        self.ledger.append_event("mandate.revoked", {"by": self.user.did}, mandate_id)
+        self.ledger.append_event("mandate.revoked", {"by": row["issuer_did"]}, mandate_id)
         return {"mandate_id": mandate_id, "status": "revoked"}
 
     def _maybe_pause(self, intent: IntentMandate, mandate_id: str, now: datetime, conn: Any) -> None:
@@ -242,11 +278,12 @@ class MandateGateway:
     def resume_mandate(self, mandate_id: str) -> dict:
         """Let the agent buy again after the circuit breaker paused it. Blocked attempts before
         this no longer count toward the next pause."""
-        if not self.ledger.get_mandate(mandate_id):
+        row = self.ledger.get_mandate(mandate_id)
+        if not row:
             raise KeyError(mandate_id)
         with self.ledger.transaction() as conn:
             if self.ledger.is_paused(mandate_id, conn):
-                self.ledger.append_event("mandate.resumed", {"by": self.user.did}, mandate_id)
+                self.ledger.append_event("mandate.resumed", {"by": row["issuer_did"]}, mandate_id)
         return {"mandate_id": mandate_id, "paused": False}
 
     def verify_mandate(self, row: dict) -> tuple[dict[str, Any], str]:

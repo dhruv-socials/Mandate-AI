@@ -57,6 +57,10 @@ class Settings:
     # Saving the buyer's PayPal wallet requires "Save payment methods" to be enabled
     # for the sandbox app. Off by default: every order then goes through PayPal approval.
     vault_enabled: bool = _bool("VAULT_ENABLED", False)
+    # Each browser gets a private sandbox: its own mandates, orders and signing key, and a
+    # "Start over" button. On by default on Vercel (the public demo); off elsewhere, where the
+    # web app and the MCP server share the one demo user.
+    visitor_sandboxes: bool = _bool("VISITOR_SANDBOXES", bool(os.getenv("VERCEL")))
     public_base_url: str = (os.getenv("PUBLIC_BASE_URL") or _vercel_url() or "http://localhost:8000").rstrip("/")
     # The server runs two stores (app/stores.py): the Indian store at /in, the product being
     # built, and the US demo at /us. This one answers paths without a prefix, and / opens it.

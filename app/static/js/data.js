@@ -8,6 +8,9 @@ import { resetDay } from "./card.js";
 
 // ------------------------------------------------------------------ data helpers
 export const mandates = () => state.data?.mandates || [];
+// The key that signs your mandates: the server names it in the config, but a visitor of the
+// public demo gets theirs with their first mandate, after the config was loaded.
+export const userKey = () => state.config?.identities?.user || mandates().find((m) => m.issuer)?.issuer || null;
 export const currentMandate = () => mandates().find((m) => m.id === state.mandateId) || null;
 // The server keeps an expired mandate "active" (it can still be extended with new limits), but
 // it can't pay for anything, so the pages around the card treat it as ended.

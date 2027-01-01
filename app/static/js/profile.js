@@ -5,7 +5,7 @@ import { icon } from "./icons.js";
 import { esc, meta, titleCase } from "./format.js";
 import { animateFigures } from "./motion.js";
 import { toast } from "./api.js";
-import { currentMandate } from "./data.js";
+import { currentMandate, userKey } from "./data.js";
 import { cardHTML } from "./card.js";
 import { shortDid } from "./views.js";
 
@@ -109,7 +109,7 @@ export function finishPickerHTML(m) {
 }
 
 export function renderProfile() {
-  const el = $("#v-profile"), p = profile(), m = currentMandate(), ids = state.config.identities || {};
+  const el = $("#v-profile"), p = profile(), m = currentMandate();
   el.innerHTML = `<div class="profile-grid">
     <section class="profile-card-col" aria-labelledby="design-title">
       <div class="sec-head"><h2 id="design-title">Card design</h2></div>
@@ -120,7 +120,7 @@ export function renderProfile() {
     <aside class="profile-side">
       <div class="profile-id">
         <span class="avatar avatar-lg" aria-hidden="true"></span>
-        <div><p class="profile-name">${esc(p.name)}</p><p class="profile-sub">Signs mandates with<span class="mono">${esc(shortDid(ids.user || ""))}</span></p>
+        <div><p class="profile-name">${esc(p.name)}</p><p class="profile-sub">${userKey() ? `Signs mandates with<span class="mono">${esc(shortDid(userKey()))}</span>` : "Your signing key is made when you sign your first mandate"}</p>
           <div class="photo-actions"><label class="btn btn-ghost btn-sm">${p.photo ? "Change photo" : "Upload photo"}<input type="file" name="photo" accept="image/*" class="sr-only"></label>
             ${p.photo ? `<button type="button" class="link" data-remove-photo>Remove photo</button>` : ""}</div></div>
       </div>
@@ -143,6 +143,11 @@ export function renderProfile() {
         </fieldset>
         <label class="switch"><input type="checkbox" name="motion" ${p.motion ? "checked" : ""}><span class="switch-track" aria-hidden="true"></span><span><b>Animate card art</b><small>Finishes move gently while on screen. Off shows a still picture.</small></span></label>
       </form>
+      ${state.config.private_sandbox ? `<section class="profile-sandbox" aria-labelledby="sandbox-title">
+        <div class="sec-head"><h2 id="sandbox-title">Your private demo</h2></div>
+        <p>Your mandates, purchases and signing key belong to this browser only. Nobody else sees them. Starting over gives you an empty demo; this one can't be reopened.</p>
+        <button type="button" class="btn btn-ghost" data-reset-sandbox>Start over</button>
+      </section>` : ""}
       <div class="profile-later"><b>Coming later</b><p>Sign-in, email, devices and your payment setup. For now your profile is kept in this browser and nothing is sent to the server.</p></div>
     </aside></div>`;
   paintAvatar($(".avatar-lg", el), p);

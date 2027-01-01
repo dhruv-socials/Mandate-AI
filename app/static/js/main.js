@@ -9,7 +9,7 @@ import { cardHTML } from "./card.js";
 import { HEX, PAPER_KEY, THEME_KEY, applyPaper, applyTheme, colorOf, inkOn, paintAvatar, photoFrom, profile, renderAvatar, renderProfile, saveProfile } from "./profile.js";
 import { exportActivity, renderActivity, renderApprovals, renderAttackList, renderHome, renderMandates, renderSecurity, runAttacks } from "./views.js";
 import { DEMOS, loadStore, renderAgentChrome, runDemo, sendLive, storeBuy, verifyChain } from "./agent.js";
-import { closeDrawer, confirmDecline, confirmRevoke, drawerOpen, openApproval, openDenial, openNewMandate, openOrder, submitMandate } from "./drawer.js";
+import { closeDrawer, confirmDecline, confirmReset, confirmRevoke, drawerOpen, openApproval, openDenial, openNewMandate, openOrder, submitMandate } from "./drawer.js";
 import { placePills, placeSegThumb, renderEnv, renderNav } from "./chrome.js";
 
 // ------------------------------------------------------------------ routing and refresh
@@ -271,6 +271,20 @@ document.addEventListener("input", (e) => {
     if (d.filter) { state.activityFilter = d.filter; return keepFocus(renderActivity); }
     if (d.use) { state.mandateId = d.use; state.chatStarted = false; toast("Your agent now shops under this mandate."); return refresh(); }
     if (d.revoke) return confirmRevoke(d.revoke);
+    if ("resetSandbox" in d) return confirmReset();
+    if ("resetConfirm" in d) {
+      if (t.disabled) return;
+      t.disabled = true; t.setAttribute("aria-busy", "true"); t.textContent = "Starting over…";
+      try {
+        await api("/api/sandbox/reset", { method: "POST" });
+        location.assign(location.pathname + "#/home"); // a fresh page: nothing of the old demo stays in memory
+        location.reload();
+      } catch (err) {
+        toast(`Couldn't start over: ${err.message}`, false);
+        t.disabled = false; t.removeAttribute("aria-busy"); t.textContent = "Start over";
+      }
+      return;
+    }
     if (d.resume) {
       if (t.disabled) return;
       t.disabled = true; t.setAttribute("aria-busy", "true");

@@ -11,7 +11,10 @@ import json
 import logging
 import mimetypes
 import os
+import re
+import uuid
 from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from decimal import Decimal
 from functools import partial
 from hashlib import sha256
@@ -95,6 +98,55 @@ class StoreRouting:
             reset_store(token)
 
 
+VISITOR_COOKIE = "mandate_visitor"
+_VISITOR_ID = re.compile(r"[0-9a-f]{32}")
+_visitor: ContextVar[str | None] = ContextVar("mandate_visitor", default=None)
+
+
+def _visitor_cookie(visitor_id: str) -> str:
+    """A year-long, script-proof cookie naming the browser's private sandbox."""
+    secure = "; Secure" if settings.public_base_url.startswith("https://") else ""
+    return f"{VISITOR_COOKIE}={visitor_id}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax{secure}"
+
+
+class VisitorSandbox:
+    """With VISITOR_SANDBOXES on, each browser is its own demo user: a random id in a cookie,
+    handed out on its first request. The id is only a name; nothing is stored until the
+    visitor signs a mandate (MandateGateway.signer_for). 128 random bits can't be guessed."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or not settings.visitor_sandboxes or scope["path"].startswith("/static/"):
+            await self.app(scope, receive, send)
+            return
+        visitor_id, minted = _cookie_visitor(scope), False
+        if visitor_id is None:
+            visitor_id, minted = uuid.uuid4().hex, True
+
+        async def send_with_cookie(message) -> None:
+            if minted and message["type"] == "http.response.start":
+                message = {**message, "headers": [*message.get("headers", []), (b"set-cookie", _visitor_cookie(visitor_id).encode())]}
+            await send(message)
+
+        token = _visitor.set(visitor_id)
+        try:
+            await self.app(scope, receive, send_with_cookie)
+        finally:
+            _visitor.reset(token)
+
+
+def _cookie_visitor(scope) -> str | None:
+    for name, value in scope.get("headers", []):
+        if name == b"cookie":
+            for part in value.decode("latin-1").split(";"):
+                key, _, val = part.strip().partition("=")
+                if key == VISITOR_COOKIE and _VISITOR_ID.fullmatch(val):
+                    return val
+    return None
+
+
 app = FastAPI(title="Mandate", version="0.1.0", lifespan=lifespan,
               description="A signed spending mandate that keeps AI shopping agents inside the limits a user set, "
                           "enforced before any payment provider (UPI, card, PayPal) is called.")
@@ -102,6 +154,7 @@ app = FastAPI(title="Mandate", version="0.1.0", lifespan=lifespan,
 # some Windows machines map .js to text/plain in the registry, which mimetypes would pick up.
 mimetypes.add_type("text/javascript", ".js")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.add_middleware(VisitorSandbox)
 app.add_middleware(StoreRouting)
 
 
@@ -145,11 +198,25 @@ class PurchaseIn(BaseModel):
 
 # ----------------------------------------------------------------------------- who is asking
 def current_user() -> str:
-    """The signed-in user's id. Until accounts exist (roadmap step 4) that is the demo user,
-    and only in demo mode; without it nobody is signed in."""
+    """The signed-in user's id. Until accounts exist that is the demo user, and only in demo
+    mode; without it nobody is signed in. With VISITOR_SANDBOXES each browser is a user of
+    its own instead, named by its private id."""
     if not settings.demo_mode:
         raise HTTPException(401, "Sign-in is not available yet. Run with DEMO_MODE=1.")
+    if settings.visitor_sandboxes:
+        visitor_id = _visitor.get()
+        if visitor_id is None:  # pragma: no cover - the middleware always sets one
+            raise HTTPException(401, "No demo session: reload the page.")
+        return f"v_{visitor_id}"
     return get_gateway().user_id
+
+
+def optional_user() -> str | None:
+    """The signed-in user, or None where nobody can sign in (the config still loads)."""
+    try:
+        return current_user()
+    except HTTPException:
+        return None
 
 
 def _own_mandate(user_id: str, mandate_id: str) -> dict:
@@ -222,7 +289,7 @@ def cron_cleanup(request: Request) -> dict:
 
 # ----------------------------------------------------------------------------- API
 @app.get("/api/config")
-def config() -> dict:
+def config(user_id: str | None = Depends(optional_user)) -> dict:
     gw = get_gateway()
     store = current_store()
     return {
@@ -238,7 +305,10 @@ def config() -> dict:
         "timezone": store.timezone,
         "suggested_limits": dict(zip(("total_max", "per_txn_max", "step_up_above"), store.suggested_limits, strict=True)),
         "demo_mode": settings.demo_mode,
-        "identities": {"user": gw.user.did, "agent": gw.agent.did, "merchant": gw.merchant.identity.did},
+        "private_sandbox": settings.visitor_sandboxes,
+        # a visitor's key is made when they sign their first mandate: until then there is none to show
+        "identities": {"user": gw.ledger.key_of(user_id) if user_id and user_id != gw.user_id else gw.user.did,
+                       "agent": gw.agent.did, "merchant": gw.merchant.identity.did},
         "categories": sorted({p["category"] for p in gw.catalog.products.values()}),
         "approval_timeout_minutes": gw.approval_timeout.total_seconds() / 60,
     }
@@ -259,6 +329,7 @@ def state(user_id: str = Depends(current_user)) -> dict:
             "constraints": intent.constraints.model_dump(mode="json"),
             "valid_from": intent.valid_from.isoformat(),
             "valid_until": intent.valid_until.isoformat(),
+            "issuer": intent.issuer,
             "agent": intent.agent,
             "supersedes": intent.supersedes,
             "version": len(gw.lineage(intent.id)),
@@ -345,9 +416,20 @@ def _constraints(body: MandateIn, keep_rail: str | None = None) -> Constraints:
     )
 
 
+@app.post("/api/sandbox/reset")
+def reset_sandbox() -> JSONResponse:
+    """Start over: a new private id, so the browser sees an empty sandbox. The old one's records
+    stay in the audit log (a hash chain is never edited) but nobody can reach them again."""
+    if not settings.visitor_sandboxes:
+        raise HTTPException(404, "Private sandboxes are off on this server")
+    response = JSONResponse({"reset": True})
+    response.headers.append("set-cookie", _visitor_cookie(uuid.uuid4().hex))
+    return response
+
+
 @app.post("/api/mandates")
 def create_mandate(body: MandateIn, user_id: str = Depends(current_user)) -> dict:
-    return get_gateway().create_mandate(body.description, _constraints(body), valid_days=body.valid_days)
+    return get_gateway().create_mandate(body.description, _constraints(body), valid_days=body.valid_days, user_id=user_id)
 
 
 @app.post("/api/mandates/{mandate_id}/amend")
@@ -514,14 +596,16 @@ def paypal_pay(order_id: str) -> Response:
         return RedirectResponse(f"{current_store().prefix}/paypal/return?token={quote(order_id)}", status_code=303)
     summary = _cart_summary(order["cart_jws"])
     email, password = settings.paypal_sandbox_buyer_email, settings.paypal_sandbox_buyer_password
-    hint = _test_hint("Log in with the sandbox buyer", [("Email", email, True), ("Password", password, True)]) if email and password else ""
+    hint = (_test_hint("You'll need this login on PayPal's page", [("Email", email, True), ("Password", password, True)])
+            if email and password else "")
     fields = {
         "{{ORDER_ID}}": order_id, "{{PRODUCT}}": summary["product"], "{{QUANTITY}}": str(summary["quantity"]),
         "{{PAYEE}}": gw.catalog.merchants.get(str(summary.get("merchant_id", "")), {}).get("name", "The store"),
         "{{AMOUNT}}": money_text(order["amount"], order["currency"]), "{{CURRENCY}}": order["currency"],
         "{{PAYPAL_URL}}": link, "{{CANCEL_URL}}": f"{current_store().prefix}/paypal/cancel?token={quote(order_id)}",
         "{{NOTE}}": "PayPal sandbox: no real money moves. " + (
-            "The login above is a test account with play money." if hint else
+            "The login above is a test account with play money. If PayPal signs you in as someone else, log out there or "
+            "use a private window." if hint else
             "Log in with a sandbox personal account from developer.paypal.com (Testing Tools, Sandbox Accounts).")
             + " Your mandate is checked again before the payment is taken.",
     }
@@ -670,23 +754,28 @@ def _razorpay_pay(rail_name: str):
 
 
 def _test_hint(title: str, rows: list[tuple[str, str, bool]]) -> str:
-    """The test login or card to use at the provider's checkout: (label, value, mono) rows.
-    Values come from constants and the server's settings, never from the request."""
+    """The test login or card to use at the provider's checkout, right above the button that goes
+    there: (label, value, copyable) rows. Values come from constants and the server's settings,
+    never from the request; each is escaped."""
     if not rows:
         return ""
-    mono_cls = ' class="mono-lines"'
-    # an email may break before its "@" on a narrow screen, not after the "sb-" of a sandbox login
-    cells = "".join(f"<div><dt>{htmllib.escape(label)}</dt><dd{mono_cls if mono else ''}>"
-                    f"{htmllib.escape(value).replace('@', '<wbr>@')}</dd></div>" for label, value, mono in rows)
+    cells = []
+    for label, value, copyable in rows:
+        text = htmllib.escape(value).replace("@", "<wbr>@")  # an email may break before its "@" on a phone
+        if copyable:
+            text = (f'<span class="mono-lines">{text}</span><button type="button" class="btn btn-ghost btn-sm copy" '
+                    f'data-copy="{htmllib.escape(value, quote=True)}" aria-label="Copy {htmllib.escape(label.lower())}">Copy</button>')
+        cells.append(f"<div><dt>{htmllib.escape(label)}</dt><dd>{text}</dd></div>")
     return (f'<section class="sim-test" aria-labelledby="test-title"><h2 id="test-title">{htmllib.escape(title)}</h2>'
-            f'<dl class="kv leaders">{cells}</dl></section>')
+            f'<dl class="kv">{"".join(cells)}</dl></section>')
 
 
 def _test_card_hint(number: str | None) -> str:
     if not number:
         return ""
-    return _test_hint("Use Razorpay's test card", [("Card", number, True), ("Expiry", "Any future date", False),
-                                                   ("CVV", "Any 3 digits", False), ("Bank OTP", "Any 4 to 10 digits", False)])
+    return _test_hint("You'll need this test card on the next step", [
+        ("Card number", number, True), ("Expiry", "Any future date, like 12/30", False),
+        ("CVV", "Any 3 digits, like 123", False), ("Bank OTP", "Any 4 to 10 digits, then Submit", False)])
 
 
 for _rail in RAZORPAY_RAILS:

@@ -421,6 +421,12 @@ class Ledger:
         row = self.db.execute("SELECT * FROM user_keys WHERE did = ?", (did,)).fetchone()
         return dict(row) if row else None
 
+    def key_of(self, user_id: str) -> str | None:
+        """The DID of `user_id`'s first active key, if they have one yet (nothing is created)."""
+        row = self.db.execute("SELECT did FROM user_keys WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at LIMIT 1",
+                              (user_id,)).fetchone()
+        return row["did"] if row else None
+
     def register_agent(self, agent_id: str, user_id: str, did: str, label: str, custody: str) -> None:
         """Register an agent for `user_id`. Idempotent; an agent key belongs to one user for good."""
         with self.transaction() as conn:

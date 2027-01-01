@@ -79,6 +79,7 @@ def _build(store: Store) -> MandateGateway:
         vault_enabled=settings.vault_enabled,
         approval_timeout=timedelta(minutes=settings.approval_timeout_minutes),
         rails=make_rails(db if db is not None else data_dir, site_url=f"{settings.public_base_url}{store.prefix}"),
+        keys=keys,  # visitors of the public demo get keys of their own (VISITOR_SANDBOXES)
     )
 
 

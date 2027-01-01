@@ -24,16 +24,15 @@
     .sim-actions .btn { width: 100%; height: 46px; }
     .sim-note { font-size: var(--fs-sm); color: #6A4309; border: 1.5px dashed var(--wait); border-radius: var(--r-sm); padding: var(--s-3) var(--s-4); background: #fff; }
     .sim-note code { font-family: var(--mono); font-size: var(--fs-xs); }
-    /* the sandbox buyer to log in with at PayPal, right above the button that goes there */
-    .sim-test { background: var(--brand-soft); border-radius: var(--r-sm); padding: var(--s-4); display: flex; flex-direction: column; gap: var(--s-2); }
+    /* the test card or login to use at the provider, right above the button that goes there */
+    .sim-test { background: var(--brand-soft); border-radius: var(--r-sm); padding: var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); }
     .sim-test h2 { font: 500 var(--fs-md)/1.3 var(--display); }
-    .sim-test .kv { background: none; }
-    /* a sandbox email is long: each label sits above its value, and a value may wrap anywhere */
-    .sim-test .kv div { flex-direction: column; align-items: flex-start; gap: 2px; }
-    .sim-test .kv dt::after { display: none; }
+    .sim-test .kv { background: none; box-shadow: none; display: flex; flex-direction: column; gap: var(--s-2); }
+    .sim-test .kv div { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 0; border: 0; }
     .sim-test .kv dt { color: var(--muted); font-size: var(--fs-sm); }
-    .sim-test .kv dd { max-width: 100%; text-align: left; }
-    .sim-test .mono-lines { font-family: var(--mono); overflow-wrap: anywhere; user-select: all; }
+    .sim-test .kv dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); text-align: left; max-width: 100%; min-width: 0; }
+    .sim-test .mono-lines { font-family: var(--mono); overflow-wrap: anywhere; min-width: 0; }
+    .sim-test .copy { height: 30px; }
   </style>
 </head>
 <body>
@@ -62,5 +61,15 @@
     </section>
     <p class="sim-note">{{NOTE}}</p>
   </main>
+  <script>
+    // Copy buttons on the test card or login: the button says when it worked, and screen readers hear it
+    document.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-copy]");
+      if (!b) return;
+      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; }
+      catch { b.textContent = "Select and copy"; }
+      setTimeout(() => { b.textContent = "Copy"; }, 1600);
+    });
+  </script>
 </body>
 </html>
