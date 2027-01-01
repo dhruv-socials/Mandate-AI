@@ -181,3 +181,15 @@ class MockUPI(MockRail):
     id_prefix = "UPI-"
     approve_path = "/mock-upi/approve"
     table = "mock_upi_orders"
+
+
+class MockCard(MockRail):
+    """A card as the buyer meets it online: card details, then the bank's OTP (3-D Secure),
+    and the payment is held until the merchant captures it. Stands in for Razorpay's card checkout."""
+
+    name = "card"
+    label = "Card"
+    currencies: tuple[str, ...] = ("INR",)
+    id_prefix = "CARD-"
+    approve_path = "/mock-card/approve"
+    table = "mock_card_orders"

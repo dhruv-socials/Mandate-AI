@@ -68,6 +68,6 @@ export function verdictHTML(r, { productId, name, quantity } = {}) {
       <div><p class="verdict-name">${esc(title)}</p><p class="verdict-qty meta">${meta(`Qty ${esc(quantity || 1)}`, esc(merchantOf(productId) || ""))}</p></div>
       ${r.amount ? `<span class="verdict-amount">${money(r.amount)}</span>` : ""}</div>
     ${checksHTML(r)}
-    <div class="verdict-bar"><span class="verdict-headline">${icon(v.icon)}${v.head.replace("{rail}", railLabel(r.rail))}</span>${action}</div>
+    <div class="verdict-bar"><span class="verdict-headline">${icon(v.icon)}${v.head.replace("{rail}", r.rail === "card" ? "card" : railLabel(r.rail))}</span>${action}</div>
     ${reasons}</div>`;
 }

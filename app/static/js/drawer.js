@@ -128,8 +128,8 @@ export function openApproval(orderId) {
       <div><dt>Asked</dt><dd>${dateOf(o.created_at)}, ${timeOf(o.created_at)}</dd></div>
       <div><dt>Lapses if not approved</dt><dd>${whenOf(expiresAt(o))}</dd></div>
     </dl>
-    <p class="callout">This amount is already held from your budget. ${esc(railLabel(o.rail))} opens next to take the payment; if you decline, the hold is released.</p>`,
-    `<button class="btn btn-ghost" data-decline="${esc(orderId)}">Decline</button><a class="btn btn-paypal" href="${esc(o.approve_url)}">Continue to ${esc(railLabel(o.rail))}</a>`);
+    <p class="callout">This amount is already held from your budget. ${o.rail === "card" ? "The card checkout" : esc(railLabel(o.rail))} opens next to take the payment; if you decline, the hold is released.</p>`,
+    `<button class="btn btn-ghost" data-decline="${esc(orderId)}">Decline</button><a class="btn btn-paypal" href="${esc(o.approve_url)}">${o.rail === "card" ? "Pay by card" : `Continue to ${esc(railLabel(o.rail))}`}</a>`);
   return true;
 }
 
@@ -169,6 +169,12 @@ export function openNewMandate(m = null) {
   const left = m ? daysUntil(m.valid_until) : 30, daysLeft = left >= 1 ? Math.min(365, left) : 30;
   const allowed = c ? c.allowed_categories : ["groceries", "household"];
   const period = c?.budget_period || "once";
+  // how purchases are paid: offered only when this store has a choice (UPI or card in India)
+  const rails = (state.config.rails || []).filter((r) => r.currencies.includes(state.config.currency));
+  const rail = c?.payment_rail || defaultRail();
+  const railPicker = rails.length > 1 ? `<fieldset class="field fieldset"><legend>Pays with</legend>
+        <div class="toggles">${rails.map((r) => `<label class="toggle-chip"><input type="radio" name="payment_rail" value="${esc(r.name)}" ${r.name === rail ? "checked" : ""}><span>${esc(r.label)}</span></label>`).join("")}</div>
+        <small>Signed into the mandate: the agent can't switch it, and a payment made another way is never taken.</small></fieldset>` : "";
   const waitingOrders = m ? pendingOrders().filter((o) => o.mandate_id === m.id) : [];
   const waiting = waitingOrders.length;
   // what still counts after signing: the waiting purchases are cancelled, everything else stays
@@ -181,10 +187,11 @@ export function openNewMandate(m = null) {
         <label class="field">Budget<span class="money-field"><input name="total_max" type="number" min="1" step="0.01" value="${v(c?.total_max, s.total_max)}" required></span></label>
         <label class="field">Budget refills<select name="budget_period">${Object.entries(PERIOD_LABEL).map(([k, l]) => `<option value="${k}" ${k === period ? "selected" : ""}>${l === "One budget" ? "Never: one budget" : l}</option>`).join("")}</select></label>
         <label class="field">Per purchase<span class="money-field"><input name="per_txn_max" type="number" min="1" step="0.01" value="${v(c?.per_txn_max, s.per_txn_max)}" required></span></label>
-        <label class="field">Ask me above<span class="money-field"><input name="step_up_above" type="number" min="0" step="0.01" value="${v(c?.step_up_above, s.step_up_above)}" required></span><small>You approve these in ${esc(railLabel(c?.payment_rail || defaultRail()))}</small></label>
+        <label class="field">Ask me above<span class="money-field"><input name="step_up_above" type="number" min="0" step="0.01" value="${v(c?.step_up_above, s.step_up_above)}" required></span><small>${rails.length > 1 ? "You approve these at checkout" : `You approve these in ${esc(railLabel(rail))}`}</small></label>
         <label class="field">Max per item<input name="max_quantity_per_item" type="number" min="1" max="100" value="${v(c?.max_quantity_per_item, "5")}" required></label>
         <label class="field">Valid for (days)<input name="valid_days" type="number" min="1" max="365" value="${daysLeft}" required>${m ? "<small>From today</small>" : ""}</label>
       </div>
+      ${railPicker}
       <fieldset class="field fieldset"><legend>Allowed categories</legend>
         <div class="toggles">${cats.map((x) => `<label class="toggle-chip"><input type="checkbox" name="cat" value="${x}" ${allowed.includes(x) ? "checked" : ""}><span>${esc(titleCase(x))}</span></label>`).join("")}</div></fieldset>
       <div class="never">Never allowed: ${blocked.map((x) => `<span class="chip chip-stop">${esc(titleCase(x))}</span>`).join("")}</div>
@@ -260,6 +267,7 @@ export async function submitMandate(form) {
         max_quantity_per_item: Number(f.get("max_quantity_per_item")),
         valid_days: Number(f.get("valid_days")),
         allowed_categories: allowedCats,
+        payment_rail: f.get("payment_rail") || null,
         allowed_merchants: f.getAll("shop"),
         max_purchases_per_day: optional("max_purchases_per_day") === null ? null : Number(f.get("max_purchases_per_day")),
         max_spend_per_day: optional("max_spend_per_day"),

@@ -1,4 +1,4 @@
-"""UPI through Razorpay test mode: manual capture, so money moves only when the gateway captures.
+"""UPI and cards through Razorpay test mode: manual capture, so money moves only when the gateway captures.
 
 Razorpay is replaced by FakeRazorpay over httpx.MockTransport: no network, no keys.
 """
@@ -19,7 +19,7 @@ from app.crypto import Identity
 from app.gateway import MandateGateway
 from app.ledger import Ledger
 from app.models import Constraints
-from app.rails import RazorpayError, RazorpayUPI, make_upi
+from app.rails import RazorpayCard, RazorpayError, RazorpayUPI, make_card, make_rails, make_upi
 from app.rails.razorpay import paise
 from tests.conftest import fresh_db
 
@@ -38,11 +38,12 @@ class FakeRazorpay:
         self.captures = 0
         self._ids = itertools.count(1)
 
-    def authorize(self, order_id: str) -> str:
-        """The buyer approves in their UPI app: Razorpay holds the payment, uncaptured."""
+    def authorize(self, order_id: str, method: str = "upi") -> str:
+        """The buyer approves (in their UPI app, or a card with the bank's OTP): Razorpay holds the payment, uncaptured."""
         pid = f"pay_{next(self._ids)}"
         o = self.orders[order_id]
-        self.payments[pid] = {"id": pid, "order_id": order_id, "amount": o["amount"], "currency": o["currency"], "status": "authorized"}
+        self.payments[pid] = {"id": pid, "order_id": order_id, "amount": o["amount"], "currency": o["currency"],
+                              "method": method, "status": "authorized"}
         return pid
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -91,8 +92,8 @@ class FakeRazorpay:
         return httpx.Response(404, json={"error": {"description": "no such route"}})
 
 
-def razorpay(fake: FakeRazorpay, **kw) -> RazorpayUPI:
-    rail = RazorpayUPI(KEY, SECRET, base_url="https://razorpay.test", webhook_secret=HOOK_SECRET,
+def razorpay(fake: FakeRazorpay, cls=RazorpayUPI, **kw):
+    rail = cls(KEY, SECRET, base_url="https://razorpay.test", webhook_secret=HOOK_SECRET,
                        hold_minutes=200, site_url="https://shop.test/in", transport=httpx.MockTransport(fake), **kw)
     rail.retry_delay = 0
     return rail
@@ -102,14 +103,14 @@ def upi_gateway(fake: FakeRazorpay) -> MandateGateway:
     return MandateGateway(
         ledger=Ledger(fresh_db()), catalog=LocalCatalog(DATA / "catalog-in.json"),
         user=Identity.generate("user"), agent=Identity.generate("agent"), merchant_identity=Identity.generate("merchant"),
-        rails={"upi": razorpay(fake)},
+        rails={"upi": razorpay(fake), "card": razorpay(fake, RazorpayCard)},
     )
 
 
-def rupee_mandate(gw: MandateGateway) -> str:
+def rupee_mandate(gw: MandateGateway, rail: str = "upi") -> str:
     return gw.create_mandate("Kirana for the month", Constraints(
         currency="INR", per_txn_max=Decimal("6000"), total_max=Decimal("12000"), step_up_above=Decimal("4000"),
-        allowed_categories=["groceries", "household"], payment_rail="upi"))["mandate_id"]
+        allowed_categories=["groceries", "household"], payment_rail=rail))["mandate_id"]
 
 
 def checkout_signature(order_id: str, payment_id: str) -> str:
@@ -149,6 +150,35 @@ def test_an_approval_after_the_mandate_is_revoked_is_never_captured():
     assert gw.complete_approval(order_id)["status"] == "denied"
     assert fake.captures == 0
 
+
+
+# ----------------------------------------------------------------------------- cards: their own rail
+def test_a_card_mandate_is_paid_by_card_through_razorpay():
+    fake = FakeRazorpay()
+    gw = upi_gateway(fake)
+    m = rupee_mandate(gw, "card")
+    r = gw.purchase(gw.sign_request(m, "gro-rice-5kg", 1))
+    assert r["status"] == "awaiting_approval" and r["rail"] == "card"
+    order_id = r["order_id"]
+    assert r["approve_url"] == f"https://shop.test/in/card/pay/{order_id}"
+    assert fake.orders[order_id]["notes"]["method"] == "card"
+    pid = fake.authorize(order_id, "card")  # card details and the bank's OTP on Razorpay's checkout
+    done = gw.complete_approval(order_id)
+    assert done["status"] == "captured" and done["capture_id"] == pid and fake.captures == 1
+
+
+@pytest.mark.parametrize(("rail", "paid_with"), [("card", "upi"), ("upi", "card")])
+def test_a_payment_made_another_way_than_the_mandate_says_is_never_taken(rail, paid_with):
+    """The checkout offers only the signed method; if a payment of another kind reaches the
+    order anyway, the gateway leaves it, and Razorpay refunds it when the hold ends."""
+    fake = FakeRazorpay()
+    gw = upi_gateway(fake)
+    order_id = gw.purchase(gw.sign_request(rupee_mandate(gw, rail), "gro-rice-5kg", 1))["order_id"]
+    fake.authorize(order_id, paid_with)
+    assert gw.complete_approval(order_id)["status"] == "error" and fake.captures == 0
+    assert gw.ledger.get_order(order_id)["status"] == "awaiting_approval"  # still payable the right way
+    pid = fake.authorize(order_id, rail)
+    assert gw.complete_approval(order_id)["capture_id"] == pid and fake.captures == 1
 
 CAPTURE_TROUBLE = [
     {"name": "answer lost, but Razorpay captured", "fail": "timeout-after", "status": "COMPLETED"},
@@ -201,11 +231,12 @@ def test_lookup_of_an_order_razorpay_never_made_is_none():
     assert razorpay(FakeRazorpay()).lookup("order_nope") is None
 
 
-def test_only_test_keys_are_accepted():
+@pytest.mark.parametrize("cls", [RazorpayUPI, RazorpayCard])
+def test_only_test_keys_are_accepted(cls):
     with pytest.raises(RazorpayError, match="test keys"):
-        RazorpayUPI("rzp_live_abc", "secret")
+        cls("rzp_live_abc", "secret")
     with pytest.raises(RazorpayError, match="required"):
-        RazorpayUPI("", "")
+        cls("", "")
 
 
 def test_upi_mode_test_builds_the_razorpay_rail(monkeypatch):
@@ -213,6 +244,28 @@ def test_upi_mode_test_builds_the_razorpay_rail(monkeypatch):
         app.rails.settings, upi_mode="test", razorpay_key_id=KEY, razorpay_key_secret=SECRET, approval_timeout_minutes=180))
     rail = make_upi(site_url="https://shop.test/in")
     assert isinstance(rail, RazorpayUPI) and rail.hold_minutes == 200 and rail.site_url == "https://shop.test/in"
+
+
+def test_card_mode_test_builds_the_razorpay_card_rail(monkeypatch):
+    monkeypatch.setattr(app.rails, "settings", dataclasses.replace(
+        app.rails.settings, card_mode="test", razorpay_key_id=KEY, razorpay_key_secret=SECRET, approval_timeout_minutes=180))
+    rail = make_card(site_url="https://shop.test/in")
+    assert isinstance(rail, RazorpayCard) and rail.name == "card" and rail.method == "card" and rail.hold_minutes == 200
+    assert list(make_rails(names=("upi", "card"))) == ["upi", "card"]
+
+
+@pytest.mark.parametrize(("env", "mode"), [({"UPI_MODE": "test"}, "test"), ({"UPI_MODE": "test", "CARD_MODE": "mock"}, "mock")])
+def test_card_mode_follows_upi_mode_unless_set(env, mode):
+    """Cards use the same Razorpay account, so turning UPI test mode on turns cards on too.
+    Settings are read at import, so this runs in a fresh interpreter."""
+    import os
+    import subprocess
+    import sys
+    base = {k: v for k, v in os.environ.items() if k not in ("UPI_MODE", "CARD_MODE")}
+    out = subprocess.run([sys.executable, "-c", "from app.config import settings; print(settings.card_mode)"],
+                         env={**base, **env}, cwd=Path(__file__).resolve().parent.parent,
+                         capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == mode
 
 
 def test_paise_are_exact():
@@ -321,3 +374,71 @@ def test_a_signed_webhook_completes_an_approval_the_buyer_never_returned_from(up
 def test_razorpay_pages_are_not_served_by_the_offline_mock(client):
     assert client.get("/in/upi/pay/order_x").status_code == 404
     assert client.post("/in/upi/webhook", content=b"{}").status_code == 404
+
+
+@pytest.fixture
+def card_site(client):
+    """The Indian store's card rail talking to FakeRazorpay, with a card mandate and one waiting order."""
+    import app.container
+    fake = FakeRazorpay()
+    app.container.get_gateway("in").rails["card"] = razorpay(fake, RazorpayCard)
+    body = {"description": "Kirana basics", "total_max": "12000", "per_txn_max": "6000", "step_up_above": "1000",
+            "allowed_categories": ["groceries"], "payment_rail": "card"}
+    mandate = client.post("/in/api/mandates", json=body).json()["mandate_id"]
+    order = client.post("/in/api/purchase", json={"mandate_id": mandate, "product_id": "gro-rice-5kg"}).json()
+    assert order["rail"] == "card"
+    return client, fake, order["order_id"]
+
+
+def test_the_card_pay_page_offers_only_cards_and_shows_the_test_card(card_site):
+    client, _, order_id = card_site
+    page = client.get(f"/in/card/pay/{order_id}")
+    assert page.status_code == 200
+    options = json.loads(page.text.split('id="checkout-options">', 1)[1].split("</script>", 1)[0])
+    assert options["callback_url"] == "https://shop.test/in/card/return"
+    assert options["config"]["display"]["blocks"] == {"card": {"name": "Pay by card", "instruments": [{"method": "card"}]}}
+    assert options["config"]["display"]["sequence"] == ["block.card"]
+    assert "Pay ₹1,499.00 by card" in page.text and "4100 2800 0000 1007" in page.text
+    assert 'data-auto-open="no"' in page.text  # waits, so the test card can be read before Razorpay opens over it
+    assert "/in/card/cancel?token=" in page.text
+    # a card order isn't served as a UPI payment, and the other way round
+    assert client.get(f"/in/upi/pay/{order_id}").status_code == 404
+
+
+def test_the_upi_pay_page_shows_no_test_card(upi_site):
+    client, _, order_id = upi_site
+    page = client.get(f"/in/upi/pay/{order_id}")
+    assert "4100 2800 0000 1007" not in page.text and "Pay ₹1,499.00 with UPI" in page.text
+    assert 'data-auto-open="yes"' in page.text
+    options = json.loads(page.text.split('id="checkout-options">', 1)[1].split("</script>", 1)[0])
+    assert options["config"]["display"]["sequence"] == ["block.upi"]
+    assert client.get(f"/in/card/pay/{order_id}").status_code == 404
+
+
+def test_returning_from_the_card_checkout_captures(card_site):
+    client, fake, order_id = card_site
+    pid = fake.authorize(order_id, "card")
+    back = client.post("/in/card/return", data={"razorpay_order_id": order_id, "razorpay_payment_id": pid,
+                                                "razorpay_signature": checkout_signature(order_id, pid)}, follow_redirects=False)
+    assert back.headers["location"] == f"/in/?payment=captured&order={order_id}" and fake.captures == 1
+
+
+def test_declining_at_the_card_checkout_releases_the_hold(card_site):
+    client, fake, order_id = card_site
+    back = client.get(f"/in/card/cancel?token={order_id}", follow_redirects=False)
+    assert back.headers["location"] == f"/in/?payment=cancelled&order={order_id}"
+    assert client.get("/in/api/state").json()["orders"][0]["status"] != "awaiting_approval" and fake.captures == 0
+
+
+def test_the_one_razorpay_webhook_also_completes_card_payments(card_site):
+    client, fake, order_id = card_site
+    pid = fake.authorize(order_id, "card")
+    body = json.dumps({"event": "payment.authorized",
+                       "payload": {"payment": {"entity": {"id": pid, "order_id": order_id, "method": "card"}}}}).encode()
+    headers = {"X-Razorpay-Signature": hmac.new(HOOK_SECRET.encode(), body, hashlib.sha256).hexdigest(),
+               "X-Razorpay-Event-Id": "evt_card", "Content-Type": "application/json"}
+    res = client.post("/in/upi/webhook", content=body, headers=headers)
+    assert res.status_code == 200 and res.json()["status"] == "captured" and fake.captures == 1
+    import app.container
+    hooks = [e for e in app.container.get_gateway("in").ledger.events(ref=order_id) if e["type"] == "payment.webhook"]
+    assert [e["payload"]["rail"] for e in hooks] == ["card"]

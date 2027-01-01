@@ -133,14 +133,15 @@ export function handleReturn() {
   const status = p.get("payment") || p.get("paypal");
   if (!status) return;
   const order = (state.data?.orders || []).find((o) => o.order_id === p.get("order"));
-  const via = railLabel(order?.rail || (p.get("paypal") ? "paypal" : null));
+  const card = order?.rail === "card"; // "paid by card", not "paid with Card"
+  const via = card ? "card" : railLabel(order?.rail || (p.get("paypal") ? "paypal" : null));
   const msg = {
-    captured: [`Payment approved and paid with ${via}.`, true],
-    processing: [`Payment approved. ${via} is completing it now.`, true],
-    cancelled: [`You declined in ${via}. Nothing was charged.`, true],
+    captured: [`Payment approved and paid ${card ? "by card" : `with ${via}`}.`, true],
+    processing: [`Payment approved. ${card ? "Your bank" : via} is completing it now.`, true],
+    cancelled: [card ? "You declined the card payment. Nothing was charged." : `You declined in ${via}. Nothing was charged.`, true],
     failed: [`The ${via} payment didn't go through. Nothing was charged; you can try again from Approvals.`, false],
     denied: ["That order can no longer be paid.", false],
-    error: [`${via} returned an error. See the payment details.`, false],
+    error: [`${card ? "The card checkout" : via} returned an error. See the payment details.`, false],
     unknown: ["That payment wasn't found.", false],
   }[status] || [`${via}: ${status}`, false];
   toast(...msg);

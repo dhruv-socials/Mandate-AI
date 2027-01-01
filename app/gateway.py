@@ -6,7 +6,7 @@ purchase() runs, in order:
   3. obtain and verify a merchant-signed Cart Mandate (prices come from the merchant)
   4. evaluate policy and reserve budget in one serialised transaction
   5. derive the Payment Mandate; its id is the provider's idempotency key
-  6. hand it to the payment rail the mandate names (app/rails: UPI, PayPal, ...):
+  6. hand it to the payment rail the mandate names (app/rails: UPI, card, PayPal, ...):
      autonomous capture with a saved wallet, or an approval link for the buyer
 Every step lands in the hash-chained audit log. The rail only moves money the checks allowed.
 """
@@ -724,14 +724,15 @@ class MandateGateway:
         return {"action": "recorded", "event": event_type}
 
     # ------------------------------------------------------------------ housekeeping
-    # ------------------------------------------------------------------ Razorpay (UPI) webhooks
+    # ------------------------------------------------------------------ Razorpay (UPI and card) webhooks
     UPI_EVENTS = ("payment.authorized", "order.paid", "payment.captured")
+    RAZORPAY_RAILS = ("upi", "card")  # one Razorpay account, one webhook, for both
 
     def handle_upi_event(self, event: Any) -> dict:
         """A Razorpay webhook whose signature was verified. The buyer approved in their UPI
-        app, possibly without coming back to us: finish the approval the way the return page
-        would. complete_approval re-checks the mandate, asks Razorpay and captures, so the
-        event's own contents are never trusted for money; it only names the order."""
+        app or with their bank, possibly without coming back to us: finish the approval the
+        way the return page would. complete_approval re-checks the mandate, asks Razorpay and
+        captures, so the event's own contents are never trusted for money; it only names the order."""
         if not isinstance(event, dict):
             return {"ignored": "not an event"}
         kind = event.get("event")
@@ -740,9 +741,9 @@ class MandateGateway:
         if kind not in self.UPI_EVENTS or not isinstance(order_id, str):
             return {"ignored": kind}
         order = self.ledger.get_order(order_id)
-        if not order or order["rail"] != "upi":
+        if not order or order["rail"] not in self.RAZORPAY_RAILS:
             return {"ignored": "unknown order"}
-        self.ledger.append_event("payment.webhook", {"rail": "upi", "event_type": kind,
+        self.ledger.append_event("payment.webhook", {"rail": order["rail"], "event_type": kind,
                                                      "payment_id": payment.get("id") if isinstance(payment, dict) else None},
                                  order["mandate_id"], order_id)
         if order["status"] == "captured":

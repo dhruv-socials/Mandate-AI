@@ -8,7 +8,7 @@ Sign a budget once. The agent shops within it, and a gateway enforces it on ever
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](requirements.txt)
 [![Postgres or SQLite](https://img.shields.io/badge/storage-Postgres%20%7C%20SQLite-4169E1?logo=postgresql&logoColor=white)](#data-and-storage)
-[![Payments](https://img.shields.io/badge/payments-UPI%20%7C%20PayPal-0B5FFF)](#stores-and-payment-rails)
+[![Payments](https://img.shields.io/badge/payments-UPI%20%7C%20Cards%20%7C%20PayPal-0B5FFF)](#stores-and-payment-rails)
 [![Red team](https://img.shields.io/badge/red%20team-17%2F17%20attacks%20stopped-2EA44F)](#red-team-results)
 [![Licence](https://img.shields.io/badge/licence-all%20rights%20reserved-lightgrey)](LICENSE)
 
@@ -34,7 +34,7 @@ Three failure modes appear as soon as an agent holds payment tools:
 
 Better prompts reduce the first and do nothing for the other two. Mandate AI moves the spending decision out of the model and into deterministic, signed, auditable code. The model can still be fooled, but it cannot spend outside what the user signed.
 
-The product is being built for India first: an Indian store priced in rupees and paid with UPI through Razorpay. A US store priced in dollars and paid with PayPal runs alongside it as a demo.
+The product is being built for India first: an Indian store priced in rupees and paid with UPI or card through Razorpay. A US store priced in dollars and paid with PayPal runs alongside it as a demo.
 
 ## Highlights
 
@@ -44,13 +44,13 @@ The product is being built for India first: an Indian store priced in rupees and
 - **Merchant-signed prices.** The agent never supplies a price, so it cannot be talked into paying a different one.
 - **Atomic budgets.** The budget check and the reservation happen in one serialised transaction, across every server instance.
 - **Tamper-evident audit log.** Every step is hash-chained, and each payment exports a dispute evidence bundle that can be verified offline.
-- **Pluggable payment rails.** UPI (Razorpay test mode, or an offline simulator) and PayPal (sandbox, or an offline simulator) sit behind one interface.
+- **Pluggable payment rails.** UPI and cards (Razorpay test mode, or offline simulators) and PayPal (sandbox, or an offline simulator) sit behind one interface. The mandate signs the rail, so a mandate that says UPI is never paid by card.
 - **Works with any agent.** It ships with a Claude tool-use agent, a scripted agent for keyless demos, and an MCP server for Claude Desktop, IDEs and other MCP clients.
 - **Red-teamed.** Seventeen attacks run in CI against both stores, and an independent oracle re-checks every order.
 
 ## Live demo
 
-**<https://mandate-ai-khaki.vercel.app>** opens the Indian store. It runs on Vercel with Neon Postgres, and UPI payments go through Razorpay **test mode**, so no real money moves. The US PayPal demo is at [`/us/`](https://mandate-ai-khaki.vercel.app/us/), with a simulated checkout.
+**<https://mandate-ai-khaki.vercel.app>** opens the Indian store. It runs on Vercel with Neon Postgres, and UPI and card payments go through Razorpay **test mode**, so no real money moves (the card checkout shows Razorpay's test card). The US PayPal demo is at [`/us/`](https://mandate-ai-khaki.vercel.app/us/), with a simulated checkout.
 
 > The demo has no sign-in yet: everyone using it shares one demo user. Please don't enter anything personal.
 
@@ -63,8 +63,8 @@ flowchart LR
     U[User<br/>signs Intent Mandate] -->|limits, categories,<br/>expiry, step-up| G
     A[Shopping agent<br/>signs purchase request] -->|product, quantity, nonce| G
     M[Merchant<br/>signs Cart Mandate] -->|exact items and prices| G
-    G{{Mandate gateway<br/>verify signatures<br/>evaluate policy<br/>reserve budget}} -->|allow| P[Payment rail<br/>UPI or PayPal]
-    G -->|step-up| H[User approves<br/>in their UPI app or on PayPal]
+    G{{Mandate gateway<br/>verify signatures<br/>evaluate policy<br/>reserve budget}} -->|allow| P[Payment rail<br/>UPI, card or PayPal]
+    G -->|step-up| H[User approves<br/>in their UPI app, with their bank's OTP, or on PayPal]
     G -->|deny + reasons| A
     G --> L[(Hash-chained<br/>audit log)]
     P --> L
@@ -85,7 +85,7 @@ flowchart LR
 4. **Decide and reserve.** Evaluate the policy and reserve the budget in one serialised transaction, so parallel requests cannot race past the budget.
 5. **Pay through the mandate's rail.**
    - **Within limits:** create an order with the rail. With a saved PayPal wallet, capture immediately.
-   - **Above the step-up threshold:** the user approves in their UPI app or on PayPal. A saved wallet is never used.
+   - **Above the step-up threshold:** the user approves in their UPI app, at the card checkout, or on PayPal. A saved wallet is never used.
    - **Outside the mandate:** nothing reaches the rail. The agent gets machine-readable reasons and can re-plan.
 6. **Record.** Every step is appended to the hash-chained audit log.
 
@@ -137,7 +137,7 @@ flowchart TB
     GW --> LED[(Ledger<br/>Postgres or SQLite)]
     GW --> KS[Keystore<br/>AES-256-GCM sealed keys]
     GW --> RAILS[Payment rails]
-    RAILS --> RZP[Razorpay UPI]
+    RAILS --> RZP[Razorpay UPI and cards]
     RAILS --> PP[PayPal Orders v2]
     RZP -. webhooks .-> API
     PP -. webhooks .-> API
@@ -252,7 +252,7 @@ One server runs two stores, each with its own books: mandates, orders, audit log
 
 | Store | Path | Currency | Rail | Catalogue |
 | --- | --- | --- | --- | --- |
-| **Indian store** (default) | `/in/` | INR, with Indian digit grouping (₹1,23,456.00) | UPI | [data/catalog-in.json](data/catalog-in.json) |
+| **Indian store** (default) | `/in/` | INR, with Indian digit grouping (₹1,23,456.00) | UPI (default) or card | [data/catalog-in.json](data/catalog-in.json) |
 | **US demo store** | `/us/` | USD | PayPal | [data/catalog.json](data/catalog.json) |
 
 Every path works under either prefix. A path without a prefix means `DEFAULT_STORE`.
@@ -262,18 +262,21 @@ The gateway doesn't know which provider moves the money. Each rail in [app/rails
 | Rail | Currencies | Modes |
 | --- | --- | --- |
 | **UPI** | INR | `mock` (offline simulator), `test` (Razorpay test mode) |
+| **Card** | INR | `mock` (offline simulator), `test` (Razorpay test mode) |
 | **PayPal** | USD, EUR, GBP, AUD, CAD | `mock` (offline simulator), `sandbox` (PayPal sandbox) |
 
-### UPI through Razorpay
+### UPI and cards through Razorpay
 
-With `UPI_MODE=test` and Razorpay test keys (`rzp_test_...`, from *Account & Settings → API Keys* in Test Mode), the Indian store's payments go through Razorpay's real checkout: a QR code on a computer, and your UPI apps on a phone.
+With `UPI_MODE=test` and Razorpay test keys (`rzp_test_...`, from *Account & Settings → API Keys* in Test Mode), the Indian store's payments go through Razorpay's real checkout. For UPI that is a QR code on a computer and your UPI apps on a phone. For cards it is the card form and the bank's OTP step; the page shows Razorpay's test card (`4100 2800 0000 1007`, any future expiry, any CVV, any 4 to 10 digit OTP). Cards follow `UPI_MODE` unless `CARD_MODE` is set.
 
-- Each purchase becomes a Razorpay order with **manual capture**. Approving in the UPI app only authorises the payment.
-- Razorpay returns the buyer to `/in/upi/return` with a signed payment. The gateway verifies the signature, re-checks the mandate (still active, not revoked, inside the approval window), confirms the payment with Razorpay, and only then captures it.
+The person picks UPI or card when signing the mandate, and the choice is signed into it. The checkout then offers only that method, and the gateway captures only a payment made with it. A card payment that somehow reaches a UPI order (or the other way round) is left alone, and Razorpay refunds it when the hold ends.
+
+- Each purchase becomes a Razorpay order with **manual capture**. Approving in the UPI app, or with the card's OTP, only authorises the payment.
+- Razorpay returns the buyer to `/in/upi/return` or `/in/card/return` with a signed payment. The gateway verifies the signature, re-checks the mandate (still active, not revoked, inside the approval window), confirms the payment with Razorpay, and only then captures it.
 - A payment that is never captured is refunded by Razorpay when its hold ends, 20 minutes after the approval window closes.
 - Live keys are refused until the payment side is ready for real money.
 
-**Webhooks (recommended).** In *Account & Settings → Webhooks*, add `{PUBLIC_BASE_URL}/in/upi/webhook` with the events `payment.authorized` and `order.paid`, and set the same secret as `RAZORPAY_WEBHOOK_SECRET`. This settles payments whose buyer approved in the UPI app but never came back to the page. Each delivery is HMAC-verified and de-duplicated. An event only names the order: the gateway still re-checks the mandate and confirms with Razorpay before capturing.
+**Webhooks (recommended).** In *Account & Settings → Webhooks*, add `{PUBLIC_BASE_URL}/in/upi/webhook` with the events `payment.authorized` and `order.paid`, and set the same secret as `RAZORPAY_WEBHOOK_SECRET`. The one webhook serves UPI and card orders. It settles payments whose buyer approved but never came back to the page. Each delivery is HMAC-verified and de-duplicated. An event only names the order: the gateway still re-checks the mandate and confirms with Razorpay before capturing.
 
 <details>
 <summary><b>PayPal sandbox, webhooks and saved wallets</b></summary>
@@ -317,10 +320,11 @@ Copy [.env.example](.env.example) to `.env`. Every setting has a working default
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `DEFAULT_STORE` | `in` | Store served at `/` and on paths without a prefix (`in` or `us`) |
-| `PAYMENT_RAILS` | `upi,paypal` | Rails on offer. A new mandate uses the first one that can charge its currency. |
+| `PAYMENT_RAILS` | `upi,card,paypal` | Rails on offer. A new mandate uses the first one that can charge its currency, unless the person picks another. |
 | `UPI_MODE` | `mock` | `mock` or `test` (Razorpay test mode) |
+| `CARD_MODE` | `UPI_MODE` | `mock` or `test`. Cards use the same Razorpay account. |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | | Razorpay test keys (`rzp_test_` only) |
-| `RAZORPAY_WEBHOOK_SECRET` | | Secret for `/in/upi/webhook`. When empty, webhooks are rejected. |
+| `RAZORPAY_WEBHOOK_SECRET` | | Secret for `/in/upi/webhook` (UPI and card events). When empty, webhooks are rejected. |
 | `PAYPAL_MODE` | `mock` | `mock` or `sandbox` |
 | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` | | PayPal sandbox app credentials |
 | `PAYPAL_WEBHOOK_ID` | | Id of the webhook for `/us/paypal/webhook`. When empty, webhooks are rejected. |
@@ -385,7 +389,7 @@ Interactive OpenAPI docs are served at `/docs`. Every path works under `/in` or 
 | `GET` | `/api/ledger/verify` | Verify the audit hash chain |
 | `GET` | `/api/attacks` | List the attacks in the suite |
 | `POST` | `/api/attacks/run`, `/api/attacks/{id}` | Run the suite, or one attack, on an isolated in-memory gateway |
-| `GET`, `POST` | `/upi/pay/{id}`, `/upi/return`, `/upi/cancel` | Razorpay checkout page and return endpoints |
+| `GET`, `POST` | `/upi/pay/{id}`, `/upi/return`, `/upi/cancel`, and the same under `/card/` | Razorpay checkout page and return endpoints |
 | `GET` | `/paypal/return`, `/paypal/cancel` | PayPal return endpoints |
 | `POST` | `/upi/webhook`, `/paypal/webhook` | Provider webhooks (signatures verified) |
 | `GET` | `/api/cron/cleanup` | Scheduled clean-up (requires `Authorization: Bearer $CRON_SECRET`) |
@@ -404,7 +408,7 @@ app/
   db.py            Storage layer: SQLite, or Postgres with DATABASE_URL
   ledger.py        Mandates, orders, nonces, hash-chained audit log, schema versions
   keystore.py      Server signing keys, sealed at rest with AES-256-GCM
-  rails/           Payment rails behind one interface (UPI via Razorpay, PayPal, simulators)
+  rails/           Payment rails behind one interface (UPI and cards via Razorpay, PayPal, simulators)
   stores.py        The Indian and US stores: currency, catalogue, data, suggested limits
   catalog.py       Catalogue and merchant-side cart signing
   agent.py         Claude shopping agent (tool-use loop)
@@ -456,7 +460,7 @@ python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs
 
 - **Property tests.** A Hypothesis test runs hundreds of random purchase sequences and checks that approved spend never exceeds the per-purchase cap, the quantity limit or the budget.
 - **Postgres concurrency tests.** Two server instances race for the last of a budget, write the audit log at once, and create the first keys at once. A restart keeps everything. Start a local Postgres with `docker run -d --name mandate-pg -e POSTGRES_PASSWORD=test -p 5433:5432 postgres:17`.
-- **Browser tests.** Every page in light and dark mode on desktop and phone, with no console errors. They also cover keyboard focus, form errors, blocked attempts explained, a rupee purchase approved over UPI, and the two stores keeping separate books.
+- **Browser tests.** Every page in light and dark mode on desktop and phone, with no console errors. They also cover keyboard focus, form errors, blocked attempts explained, a rupee purchase approved over UPI, a mandate signed to pay by card, and the two stores keeping separate books.
 - **CI.** [The workflow](.github/workflows/ci.yml) installs from hash-pinned lock files and runs lint, types, the tests on Python 3.11 and 3.12 and on Postgres 17, the browser tests, and the red-team suite, which fails the build if any attack gets through.
 - **Supply chain.** `requirements*.lock` pin every package with hashes for every platform. Regenerate them with `uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes -o requirements.lock` (and the same for `requirements-dev`).
 
@@ -470,14 +474,14 @@ python -m redteam.run_redteam --llm --runs 3   # adds live-model injection runs
 
 ## Roadmap
 
-**Shipped:** signed mandates and the gateway; daily limits, shop lists, category limits and a circuit breaker; payment rails with UPI (Razorpay test mode) and PayPal; rupee and dollar stores; Postgres for hosted deployments; webhooks; expiry of stale orders; sealed server keys; weekly and monthly budgets; versioned limit changes; receipts and dispute evidence; hash-pinned dependencies; browser tests.
+**Shipped:** signed mandates and the gateway; daily limits, shop lists, category limits and a circuit breaker; payment rails with UPI and cards (Razorpay test mode) and PayPal; rupee and dollar stores; Postgres for hosted deployments; webhooks; expiry of stale orders; sealed server keys; weekly and monthly budgets; versioned limit changes; receipts and dispute evidence; hash-pinned dependencies; browser tests.
 
 **Next:**
 
 - **UPI depth:** refunds, then UPI AutoPay so in-limit purchases need no approval each time
 - **Accounts:** phone sign-in, per-user data, and mandates signed on the user's device with passkeys
 - **Richer mandates:** multi-item carts, per-shop limits, and an AP2 v0.2 export of each mandate
-- **More rails:** cards and wallets through Stripe, and PayPal live
+- **More rails:** wallets, and PayPal live
 - **Standards:** mandates as W3C Verifiable Credentials compatible with AP2
 - **Policy as code:** rules in Cedar, with versioned policies and the same property tests
 - **Risk:** spend anomaly scoring that feeds the step-up decision

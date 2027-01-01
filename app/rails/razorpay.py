@@ -1,12 +1,16 @@
-"""UPI through Razorpay: orders with manual capture (UPI_MODE=test, with Razorpay test keys).
+"""UPI and cards through Razorpay: orders with manual capture (UPI_MODE / CARD_MODE=test, with Razorpay test keys).
 
-The buyer approves a UPI request in their UPI app (QR code, intent or UPI id) on Razorpay's
-checkout, which our page /upi/pay/{order_id} opens. Razorpay then holds the payment as
-`authorized`: the buyer has approved it, but the merchant has nothing until it is captured.
-The gateway re-checks the mandate and captures (capture()). An authorization the gateway
-never captures is refunded to the buyer by Razorpay when the order's hold period ends
-(manual_expiry_period, set just past the approval window). So, as with PayPal, money reaches
-the merchant only when the gateway captures.
+The buyer pays on Razorpay's checkout, which our page /{upi|card}/pay/{order_id} opens: a
+UPI request they approve in their UPI app, or a card they confirm with their bank's OTP.
+Razorpay then holds the payment as `authorized`: the buyer has approved it, but the merchant
+has nothing until it is captured. The gateway re-checks the mandate and captures (capture()).
+An authorization the gateway never captures is refunded to the buyer by Razorpay when the
+order's hold period ends (manual_expiry_period, set just past the approval window). So, as
+with PayPal, money reaches the merchant only when the gateway captures.
+
+Each method is its own rail ("upi", "card"), because the mandate signs the rail: the checkout
+offers only that method, and capture() takes only a payment made with it. A mandate that
+says UPI is never paid by card, even if someone gets a card payment onto its order.
 
 A Razorpay order maps onto the shared lifecycle (app/rails/base.py):
   no authorized or captured payment   -> PAYER_ACTION_REQUIRED
@@ -53,9 +57,13 @@ def _sign(secret: str, message: bytes) -> str:
     return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
-class RazorpayUPI:
-    name = "upi"
-    label = "UPI"
+class RazorpayRail:
+    """One payment method on Razorpay's checkout; RazorpayUPI and RazorpayCard name which."""
+
+    name = "razorpay"
+    label = "Razorpay"
+    method = ""  # Razorpay's name for the method: the checkout shows it and capture() insists on it
+    checkout_label = ""  # the checkout's button: "Pay with UPI"
     mode = "test"
     currencies: tuple[str, ...] = ("INR",)
 
@@ -63,7 +71,7 @@ class RazorpayUPI:
                  webhook_secret: str = "", hold_minutes: int = 200, site_url: str | None = None,
                  transport: httpx.BaseTransport | None = None):
         if not key_id or not key_secret:
-            raise RazorpayError("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required for UPI_MODE=test")
+            raise RazorpayError(f"RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required for {self.name.upper()}_MODE=test")
         if not key_id.startswith("rzp_test_"):
             raise RazorpayError("Only Razorpay test keys (rzp_test_...) are accepted: real money isn't supported yet")
         self.key_id = key_id  # public: the checkout page needs it
@@ -119,29 +127,31 @@ class RazorpayUPI:
 
     def _result(self, order_id: str, status: str, payment: dict | None, raw: Any) -> OrderResult:
         return OrderResult(order_id=order_id, status=status, capture_id=payment["id"] if payment and status == "COMPLETED" else None,
-                           approve_url=f"{self._site()}/upi/pay/{order_id}" if status == "PAYER_ACTION_REQUIRED" else None,
+                           approve_url=f"{self._site()}/{self.name}/pay/{order_id}" if status == "PAYER_ACTION_REQUIRED" else None,
                            raw=raw)
 
     def _payments(self, order_id: str) -> tuple[dict, dict | None, dict | None]:
-        """The order, its captured payment and its capturable (authorized, full amount) payment."""
+        """The order, its captured payment and its capturable payment: authorized, for the full
+        amount, and made with this rail's method. A payment made some other way is left alone,
+        and Razorpay refunds it when the hold ends."""
         order = self._request("GET", f"/v1/orders/{order_id}")
         items = self._request("GET", f"/v1/orders/{order_id}/payments").get("items") or []
         captured = next((p for p in items if p.get("status") == "captured"), None)
-        authorized = next((p for p in items if p.get("status") == "authorized" and p.get("amount") == order.get("amount")
-                           and p.get("currency") == order.get("currency")), None)
+        authorized = next((p for p in items if p.get("status") == "authorized" and p.get("method") == self.method
+                           and p.get("amount") == order.get("amount") and p.get("currency") == order.get("currency")), None)
         return order, captured, authorized
 
     # ---- the PaymentRail calls ----------------------------------------------
     def create_order(self, cart, request_id, custom_id, *, vault_id=None, save_wallet=False) -> OrderResult:
-        # vault_id / save_wallet: saved UPI payments (AutoPay mandates) come later, so every
-        # UPI purchase goes through the buyer's approval.
+        # vault_id / save_wallet: saved payments (UPI AutoPay, saved cards) come later, so every
+        # purchase goes through the buyer's approval.
         if cart.currency not in self.currencies:
-            raise RazorpayError(f"UPI can't charge in {cart.currency}")
+            raise RazorpayError(f"{self.label} can't charge in {cart.currency}")
         body = {
             "amount": paise(cart.total),
             "currency": cart.currency,
             "receipt": request_id[:40],
-            "notes": {"payment_mandate": custom_id[:256], "item": cart.items[0].name[:256]},
+            "notes": {"payment_mandate": custom_id[:256], "item": cart.items[0].name[:256], "method": self.method},
             "payment": {"capture": "manual",
                         "capture_options": {"manual_expiry_period": self.hold_minutes, "refund_speed": "normal"}},
         }
@@ -158,7 +168,7 @@ class RazorpayUPI:
         if captured:
             return self._result(order_id, "COMPLETED", captured, order)
         if authorized is None:
-            raise RazorpayError("The UPI payment hasn't been approved yet", 409)
+            raise RazorpayError(f"The {self.label} payment hasn't been approved yet", 409)
         try:
             self._request("POST", f"/v1/payments/{authorized['id']}/capture",
                           {"amount": authorized["amount"], "currency": authorized["currency"]}, retry=False)
@@ -168,7 +178,8 @@ class RazorpayUPI:
             try:
                 after = self._request("GET", f"/v1/payments/{authorized['id']}")
             except RazorpayError as check:
-                raise RazorpayError(f"Couldn't confirm the UPI capture: {exc}", exc.status, exc.details, ambiguous=True) from check
+                raise RazorpayError(f"Couldn't confirm the {self.label} capture: {exc}", exc.status, exc.details,
+                                    ambiguous=True) from check
             if after.get("status") == "captured":
                 return self._result(order_id, "COMPLETED", after, order)
             raise
@@ -203,6 +214,24 @@ class RazorpayUPI:
             return isinstance(json.loads(body), dict)
         except (UnicodeDecodeError, *_BAD_JSON):
             return False
+
+
+class RazorpayUPI(RazorpayRail):
+    """UPI: the buyer approves a request in their UPI app (QR code, intent or UPI id)."""
+
+    name = "upi"
+    label = "UPI"
+    method = "upi"
+    checkout_label = "Pay with UPI"
+
+
+class RazorpayCard(RazorpayRail):
+    """Cards: the buyer enters a card and confirms it with their bank (3-D Secure OTP)."""
+
+    name = "card"
+    label = "Card"
+    method = "card"
+    checkout_label = "Pay by card"
 
 
 def _details(r: httpx.Response) -> Any:

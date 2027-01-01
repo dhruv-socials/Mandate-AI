@@ -163,6 +163,45 @@ def test_changing_limits_keeps_the_rail_unless_asked(client):
     assert refused.status_code == 422 and "PayPal can't charge in INR" in refused.json()["detail"]
 
 
+
+def test_indian_store_offers_card_and_pays_through_the_card_simulator(client):
+    c = client
+    cfg = c.get("/in/api/config").json()
+    offered = [r["name"] for r in cfg["rails"] if "INR" in r["currencies"]]
+    assert offered == ["upi", "card"] and cfg["default_rail"] == "upi"  # UPI stays the default; card is a choice
+    m = c.post("/in/api/mandates", json={"description": "Kirana basics", "total_max": "12000", "per_txn_max": "6000",
+                                         "step_up_above": "1000", "allowed_categories": ["groceries"],
+                                         "payment_rail": "card"}).json()
+    assert m["intent"]["constraints"]["payment_rail"] == "card"
+    r = c.post("/in/api/purchase", json={"mandate_id": m["mandate_id"], "product_id": "gro-rice-5kg"}).json()
+    assert r["rail"] == "card" and r["order_id"].startswith("CARD-")
+    assert r["approve_url"].endswith(f"/in/mock-card/approve/{r['order_id']}")
+    page = c.get(f"/in/mock-card/approve/{r['order_id']}")
+    assert page.status_code == 200 and "Card checkout simulator" in page.text and "Confirm with bank OTP" in page.text
+    back = c.post(f"/in/mock-card/approve/{r['order_id']}", data={"decision": "approve"}, follow_redirects=False)
+    assert back.headers["location"] == f"/in/card/return?token={r['order_id']}"
+    home = c.get(back.headers["location"], follow_redirects=False)
+    assert home.headers["location"] == f"/in/?payment=captured&order={r['order_id']}"
+    order = c.get("/in/api/state").json()["orders"][0]
+    assert order["rail"] == "card" and order["status"] == "captured"
+    assert c.get(f"/in/mock-upi/approve/{r['order_id']}").status_code == 404  # each simulator serves its own rail
+
+
+def test_a_card_mandate_keeps_card_when_its_limits_change_and_can_switch_to_upi(client):
+    c = client
+    body = {"description": "Kirana basics", "total_max": "12000", "per_txn_max": "6000", "step_up_above": "1000"}
+    m = c.post("/in/api/mandates", json={**body, "payment_rail": "card"}).json()["mandate_id"]
+    kept = c.post(f"/in/api/mandates/{m}/amend", json={**body, "total_max": "15000"}).json()
+    assert kept["intent"]["constraints"]["payment_rail"] == "card"
+    switched = c.post(f"/in/api/mandates/{kept['mandate_id']}/amend", json={**body, "payment_rail": "upi"}).json()
+    assert switched["intent"]["constraints"]["payment_rail"] == "upi"
+
+
+def test_the_us_store_does_not_take_cards_through_razorpay(client):
+    refused = client.post("/us/api/mandates", json={"description": "Pantry", "total_max": "120", "per_txn_max": "60",
+                                                    "step_up_above": "40", "payment_rail": "card"})
+    assert refused.status_code == 422 and "Card can't charge in USD" in refused.json()["detail"]
+
 # ----------------------------------------------------------------------------- two stores, one server
 ADDRESSES = [  # the client fixture makes the US demo the default store
     {"path": "/", "to": "/us/"},

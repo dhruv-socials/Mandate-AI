@@ -41,7 +41,7 @@ export function renderHome() {
     <section class="home-needs" aria-labelledby="needs-title">
       <div class="sec-head"><h2 id="needs-title">Needs you${counts ? ` <small>${counts}</small>` : ""}</h2>${pend.length > 2 ? `<a class="link" href="#/approvals">All ${pend.length} approvals</a>` : ""}</div>
       ${notice}${needs.length ? `<div class="needs">${pend.slice(0, 3).map(needHTML).join("")}${recentBlocks.map(needHTML).join("")}</div>`
-        : notice ? "" : `<div class="empty-state is-compact">${icon("inbox")}<h3>Nothing needs you</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} wait here for your approval.` : `Each purchase your agent makes waits here until you approve it in ${esc(railLabel(m.constraints.payment_rail || "paypal"))}.`}</p></div>`}
+        : notice ? "" : `<div class="empty-state is-compact">${icon("inbox")}<h3>Nothing needs you</h3><p>${state.config.vault_enabled ? `Purchases above ${money(m.constraints.step_up_above)} wait here for your approval.` : `Each purchase your agent makes waits here until you approve it ${m.constraints.payment_rail === "card" ? "at the card checkout" : `in ${esc(railLabel(m.constraints.payment_rail || "paypal"))}`}.`}</p></div>`}
     </section>
     <form class="ask" id="home-ask">
       <span class="agent-avatar">${icon("agent")}</span>
