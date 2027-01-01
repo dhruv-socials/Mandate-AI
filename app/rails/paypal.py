@@ -7,6 +7,10 @@ Real mode uses:
   GET  /v2/checkout/orders/{id}               read status / saved-wallet vault id
   POST /v1/notifications/verify-webhook-signature   check a webhook really came from PayPal
 
+The buyer approves on PayPal's own checkout. In sandbox mode an order's approve link points
+at our page /paypal/pay/{order_id} first: it shows the order and which sandbox buyer to log
+in with, then sends the buyer on to PayPal (payer_action_url()).
+
 Saved wallet ("vault"): the first approved order can save the buyer's PayPal wallet
 (store_in_vault=ON_SUCCESS). Later in-mandate purchases then pay with vault_id and need
 no redirect. Purchases above the step-up threshold never use the vault, so the human
@@ -21,6 +25,7 @@ import time
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -136,6 +141,9 @@ class SandboxPayPal:
         self.retry_delay = 0.5  # seconds before the single retry of an ambiguous call
         self.webhook_id = webhook_id  # from the PayPal developer dashboard; empty = webhooks off
         self.site_url = site_url  # the store's address PayPal sends the buyer back to; None = PUBLIC_BASE_URL
+        self._api_host = urlparse(base_url).hostname or ""
+        # where PayPal's checkout lives for these credentials, if PayPal's answer has no link
+        self.checkout_host = "www.sandbox.paypal.com" if "sandbox" in self._api_host else "www.paypal.com"
 
     def _access_token(self) -> str:
         """Fetch or reuse an OAuth token. Failures here never reach the orders API, so are never ambiguous."""
@@ -203,7 +211,29 @@ class SandboxPayPal:
 
     def create_order(self, cart, request_id, custom_id, *, vault_id=None, save_wallet=False) -> OrderResult:
         body = build_order_body(cart, custom_id, vault_id=vault_id, save_wallet=save_wallet, site_url=self.site_url)
-        return _parse_or_raise(self._request("POST", "/v2/checkout/orders", request_id, body))
+        result = _parse_or_raise(self._request("POST", "/v2/checkout/orders", request_id, body))
+        if result.approve_url:  # our payment step first; it sends the buyer on to PayPal
+            result.approve_url = f"{self.site_url or settings.public_base_url}/paypal/pay/{result.order_id}"
+        return result
+
+    def payer_action_url(self, order_id: str) -> tuple[str, str | None]:
+        """The order's state now, and where the buyer approves it on PayPal (None unless it is
+        still waiting for the buyer). The link comes from PayPal's own answer and must point at
+        PayPal, so our payment step can never send anyone elsewhere."""
+        order = self.lookup(order_id)
+        if order is None:
+            raise PayPalError("PayPal has no such order", 404)
+        if order.status != "PAYER_ACTION_REQUIRED":
+            return order.status, None
+        link = order.approve_url
+        if not link or not self._trusted(link):
+            link = f"https://{self.checkout_host}/checkoutnow?token={order_id}"
+        return order.status, link
+
+    def _trusted(self, url: str) -> bool:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        return parsed.scheme == "https" and (host == "paypal.com" or host.endswith(".paypal.com") or host == self._api_host)
 
     def capture(self, order_id, request_id) -> OrderResult:
         return _parse_or_raise(self._request("POST", f"/v2/checkout/orders/{order_id}/capture", f"cap-{request_id}"))

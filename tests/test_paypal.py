@@ -127,3 +127,104 @@ def test_webhook_verification(case):
     elif sent:  # the event is passed exactly as received: re-serialising breaks the signature
         assert sent[0].decode().endswith('"webhook_event": ' + EVENT.decode() + "}")
         assert json.loads(sent[0])["webhook_id"] == "WH-ID-1"
+
+
+# ----------------------------------------------------------------------------- the payment step (sandbox)
+def paypal_sandbox(state: dict, link: str = "https://www.sandbox.paypal.com/checkoutnow?token=PP-ORDER-1"):
+    """A sandbox whose one order is PAYER_ACTION_REQUIRED until state["status"] says otherwise."""
+    def handler(request):
+        if request.method == "POST" and request.url.path == "/v2/checkout/orders":
+            return httpx.Response(201, json={"id": "PP-ORDER-1", "status": "PAYER_ACTION_REQUIRED",
+                                             "links": [{"rel": "payer-action", "href": link}]})
+        if request.method == "GET" and request.url.path == "/v2/checkout/orders/PP-ORDER-1":
+            status = state.get("status", "PAYER_ACTION_REQUIRED")
+            links = [{"rel": "payer-action", "href": link}] if status == "PAYER_ACTION_REQUIRED" else []
+            return httpx.Response(200, json={"id": "PP-ORDER-1", "status": status, "links": links})
+        if request.url.path == "/v2/checkout/orders/nope":
+            return httpx.Response(404, json={"name": "RESOURCE_NOT_FOUND"})
+        return httpx.Response(404, json={})
+    pp = sandbox(handler)
+    pp.site_url = "https://shop.test/us"
+    return pp
+
+
+def test_a_sandbox_order_is_approved_through_our_payment_step_first():
+    pp = paypal_sandbox({})
+    order = pp.create_order(make_cart(), "req-1", "req-1")
+    assert order.approve_url == "https://shop.test/us/paypal/pay/PP-ORDER-1"
+    assert pp.payer_action_url("PP-ORDER-1") == ("PAYER_ACTION_REQUIRED", "https://www.sandbox.paypal.com/checkoutnow?token=PP-ORDER-1")
+
+
+LINKS = {
+    "PayPal's own link": ("https://www.sandbox.paypal.com/checkoutnow?token=PP-ORDER-1", "https://www.sandbox.paypal.com/checkoutnow?token=PP-ORDER-1"),
+    "a link off PayPal": ("https://evil.example/checkoutnow?token=PP-ORDER-1", "https://www.paypal.com/checkoutnow?token=PP-ORDER-1"),
+    "a look-alike host": ("https://paypal.com.evil.example/x", "https://www.paypal.com/checkoutnow?token=PP-ORDER-1"),
+    "not https": ("http://www.sandbox.paypal.com/checkoutnow?token=PP-ORDER-1", "https://www.paypal.com/checkoutnow?token=PP-ORDER-1"),
+}
+
+
+@pytest.mark.parametrize("case", LINKS)
+def test_the_payment_step_only_ever_sends_the_buyer_to_paypal(case):
+    given, expected = LINKS[case]
+    assert paypal_sandbox({}, given).payer_action_url("PP-ORDER-1")[1] == expected
+
+
+def test_an_order_already_approved_has_no_link_and_an_unknown_one_is_an_error():
+    assert paypal_sandbox({"status": "APPROVED"}).payer_action_url("PP-ORDER-1") == ("APPROVED", None)
+    with pytest.raises(PayPalError):
+        paypal_sandbox({}).payer_action_url("nope")
+
+
+@pytest.fixture
+def paypal_site(client, monkeypatch):
+    """The US store paying through a fake PayPal sandbox, with a sandbox buyer configured."""
+    import dataclasses
+
+    import app.container
+    import app.main
+    monkeypatch.setattr(app.main, "settings", dataclasses.replace(
+        app.main.settings, paypal_sandbox_buyer_email="buyer@personal.example.com", paypal_sandbox_buyer_password="sandbox-pass"))
+    state: dict = {}
+    app.container.get_gateway("us").rails["paypal"] = paypal_sandbox(state)
+    mandate = client.post("/us/api/mandates", json={"description": "Pantry", "total_max": "120", "per_txn_max": "60",
+                                                   "step_up_above": "40", "allowed_categories": ["groceries"]}).json()["mandate_id"]
+    order = client.post("/us/api/purchase", json={"mandate_id": mandate, "product_id": "gro-rice-5kg"}).json()
+    assert order["approve_url"] == "https://shop.test/us/paypal/pay/PP-ORDER-1"
+    return client, state
+
+
+def test_the_paypal_step_shows_the_sandbox_buyer_then_goes_to_paypal(paypal_site):
+    client, _ = paypal_site
+    page = client.get("/us/paypal/pay/PP-ORDER-1")
+    assert page.status_code == 200 and "$14.99" in page.text
+    assert "buyer<wbr>@personal.example.com" in page.text and "sandbox-pass" in page.text
+    assert 'href="https://www.sandbox.paypal.com/checkoutnow?token=PP-ORDER-1"' in page.text
+    assert "/us/paypal/cancel?token=PP-ORDER-1" in page.text
+
+
+def test_the_paypal_step_without_a_sandbox_buyer_says_where_to_find_one(paypal_site, monkeypatch):
+    import dataclasses
+
+    import app.main
+    client, _ = paypal_site
+    monkeypatch.setattr(app.main, "settings", dataclasses.replace(app.main.settings, paypal_sandbox_buyer_password=""))
+    page = client.get("/us/paypal/pay/PP-ORDER-1")
+    assert "personal.example.com" not in page.text and "Sandbox Accounts" in page.text
+
+
+def test_an_order_approved_at_paypal_is_finished_instead_of_shown_again(paypal_site):
+    client, state = paypal_site
+    state["status"] = "APPROVED"
+    page = client.get("/us/paypal/pay/PP-ORDER-1", follow_redirects=False)
+    assert page.status_code == 303 and page.headers["location"] == "/us/paypal/return?token=PP-ORDER-1"
+
+
+def test_a_declined_paypal_order_cannot_be_paid_from_its_step(paypal_site):
+    client, _ = paypal_site
+    client.get("/us/paypal/cancel?token=PP-ORDER-1")
+    page = client.get("/us/paypal/pay/PP-ORDER-1", follow_redirects=False)
+    assert page.headers["location"] == "/us/?paypal=denied&order=PP-ORDER-1"
+
+
+def test_the_paypal_step_is_not_served_by_the_offline_mock(client):
+    assert client.get("/us/paypal/pay/MOCK-X").status_code == 404

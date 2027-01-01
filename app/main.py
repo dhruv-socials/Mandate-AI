@@ -36,7 +36,7 @@ from .gateway import MandateNotActive
 from .keystore import KeystoreError
 from .models import DEFAULT_BLOCKED_CATEGORIES, Constraints
 from .money import money_text
-from .rails import MockRail, PaymentError, RazorpayRail, default_rail
+from .rails import MockRail, PaymentError, RazorpayRail, SandboxPayPal, default_rail
 from .rails.razorpay import paise
 from .stores import current_store, default_store, reset_store, split_path, stores, use_store
 
@@ -492,6 +492,45 @@ def paypal_cancel(token: str) -> RedirectResponse:
     return RedirectResponse(f"{_home()}?paypal=cancelled&order={token}", status_code=303)
 
 
+@app.get("/paypal/pay/{order_id}", include_in_schema=False)
+def paypal_pay(order_id: str) -> Response:
+    """The payment step with the PayPal sandbox: the order, the sandbox buyer to log in with, then
+    on to PayPal's checkout. The link is asked from PayPal now, so it is always current."""
+    gw = get_gateway()
+    rail = gw.rails.get("paypal")
+    order = gw.ledger.get_order(order_id)
+    if not isinstance(rail, SandboxPayPal) or not order or order["rail"] != "paypal":
+        raise HTTPException(404, "No PayPal payment with this id")
+    if order["status"] != "awaiting_approval":
+        status = "captured" if order["status"] == "captured" else "denied"
+        return RedirectResponse(f"{_home()}?paypal={status}&order={quote(order_id)}", status_code=303)
+    try:
+        state, link = rail.payer_action_url(order_id)
+    except PaymentError:
+        log.warning("Couldn't read PayPal order %s for its payment step", order_id, exc_info=True)
+        raise HTTPException(503, "PayPal didn't answer. Reload this page in a moment.") from None
+    if link is None:  # approved at PayPal already (the buyer didn't come back): finish it
+        log.info("PayPal order %s is %s; completing it instead of showing the payment step", order_id, state)
+        return RedirectResponse(f"{current_store().prefix}/paypal/return?token={quote(order_id)}", status_code=303)
+    summary = _cart_summary(order["cart_jws"])
+    email, password = settings.paypal_sandbox_buyer_email, settings.paypal_sandbox_buyer_password
+    hint = _test_hint("Log in with the sandbox buyer", [("Email", email, True), ("Password", password, True)]) if email and password else ""
+    fields = {
+        "{{ORDER_ID}}": order_id, "{{PRODUCT}}": summary["product"], "{{QUANTITY}}": str(summary["quantity"]),
+        "{{PAYEE}}": gw.catalog.merchants.get(str(summary.get("merchant_id", "")), {}).get("name", "The store"),
+        "{{AMOUNT}}": money_text(order["amount"], order["currency"]), "{{CURRENCY}}": order["currency"],
+        "{{PAYPAL_URL}}": link, "{{CANCEL_URL}}": f"{current_store().prefix}/paypal/cancel?token={quote(order_id)}",
+        "{{NOTE}}": "PayPal sandbox: no real money moves. " + (
+            "The login above is a test account with play money." if hint else
+            "Log in with a sandbox personal account from developer.paypal.com (Testing Tools, Sandbox Accounts).")
+            + " Your mandate is checked again before the payment is taken.",
+    }
+    html = (STATIC / "paypal_checkout.html").read_text(encoding="utf-8")
+    for key, value in fields.items():
+        html = html.replace(key, htmllib.escape(str(value)))
+    return HTMLResponse(html.replace("{{TEST_LOGIN}}", hint))
+
+
 MAX_WEBHOOK_BYTES = 256 * 1024  # PayPal events are a few KB
 
 
@@ -630,15 +669,24 @@ def _razorpay_pay(rail_name: str):
     return razorpay_pay
 
 
+def _test_hint(title: str, rows: list[tuple[str, str, bool]]) -> str:
+    """The test login or card to use at the provider's checkout: (label, value, mono) rows.
+    Values come from constants and the server's settings, never from the request."""
+    if not rows:
+        return ""
+    mono_cls = ' class="mono-lines"'
+    # an email may break before its "@" on a narrow screen, not after the "sb-" of a sandbox login
+    cells = "".join(f"<div><dt>{htmllib.escape(label)}</dt><dd{mono_cls if mono else ''}>"
+                    f"{htmllib.escape(value).replace('@', '<wbr>@')}</dd></div>" for label, value, mono in rows)
+    return (f'<section class="sim-test" aria-labelledby="test-title"><h2 id="test-title">{htmllib.escape(title)}</h2>'
+            f'<dl class="kv leaders">{cells}</dl></section>')
+
+
 def _test_card_hint(number: str | None) -> str:
-    """The test card to type at Razorpay's checkout, from constants only (no request data)."""
     if not number:
         return ""
-    return ('<section class="sim-test" aria-labelledby="test-card-title"><h2 id="test-card-title">Use Razorpay\'s test card</h2>'
-            '<dl class="kv leaders">'
-            f'<div><dt>Card</dt><dd class="mono-lines">{htmllib.escape(number)}</dd></div>'
-            '<div><dt>Expiry</dt><dd>Any future date</dd></div><div><dt>CVV</dt><dd>Any 3 digits</dd></div>'
-            '<div><dt>Bank OTP</dt><dd>Any 4 to 10 digits</dd></div></dl></section>')
+    return _test_hint("Use Razorpay's test card", [("Card", number, True), ("Expiry", "Any future date", False),
+                                                   ("CVV", "Any 3 digits", False), ("Bank OTP", "Any 4 to 10 digits", False)])
 
 
 for _rail in RAZORPAY_RAILS:

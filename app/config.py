@@ -41,6 +41,10 @@ class Settings:
     paypal_base_url: str = os.getenv("PAYPAL_BASE_URL", "https://api-m.sandbox.paypal.com")
     # Id of the webhook registered for {PUBLIC_BASE_URL}/paypal/webhook. Empty = webhooks rejected.
     paypal_webhook_id: str = os.getenv("PAYPAL_WEBHOOK_ID", "")
+    # A sandbox personal (buyer) account to show on the payment step, so visitors can approve
+    # without an account of their own. Shown to everyone: only ever a sandbox login.
+    paypal_sandbox_buyer_email: str = os.getenv("PAYPAL_SANDBOX_BUYER_EMAIL", "")
+    paypal_sandbox_buyer_password: str = os.getenv("PAYPAL_SANDBOX_BUYER_PASSWORD", "")
     # Saving the buyer's PayPal wallet requires "Save payment methods" to be enabled
     # for the sandbox app. Off by default: every order then goes through PayPal approval.
     vault_enabled: bool = _bool("VAULT_ENABLED", False)

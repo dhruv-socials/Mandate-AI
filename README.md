@@ -284,10 +284,10 @@ The person picks UPI or card when signing the mandate, and the choice is signed 
 <br>
 
 1. Create a sandbox app at [developer.paypal.com](https://developer.paypal.com/dashboard/applications/sandbox) and copy its client id and secret.
-2. Find the sandbox **personal** (buyer) account under *Testing Tools → Sandbox Accounts*. You log in with it to approve.
+2. Find the sandbox **personal** (buyer) account under *Testing Tools → Sandbox Accounts*. You log in with it to approve. To show it to visitors of a public demo, set `PAYPAL_SANDBOX_BUYER_EMAIL` and `PAYPAL_SANDBOX_BUYER_PASSWORD` (a sandbox login only: everyone sees it).
 3. Set `PAYPAL_MODE=sandbox`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` and `PUBLIC_BASE_URL`, then restart.
 
-Purchases then create real sandbox orders through `POST /v2/checkout/orders`, and PayPal redirects back to `/paypal/return`, where the gateway captures the order.
+Purchases then create real sandbox orders through `POST /v2/checkout/orders`. The approve link opens `/paypal/pay/{id}` first, which shows the order and the sandbox buyer, then sends the buyer to PayPal's checkout. The link is read from PayPal when the page opens, and only a `paypal.com` address is ever followed. PayPal redirects back to `/paypal/return`, where the gateway re-checks the mandate and captures the order.
 
 **Webhooks.** Add `{PUBLIC_BASE_URL}/us/paypal/webhook` to the sandbox app and subscribe to these events: checkout order approved, and payment capture completed, denied, refunded and reversed. Set `PAYPAL_WEBHOOK_ID` to the webhook's id. Every delivery is verified with PayPal's `verify-webhook-signature` API and de-duplicated.
 
@@ -328,6 +328,7 @@ Copy [.env.example](.env.example) to `.env`. Every setting has a working default
 | `PAYPAL_MODE` | `mock` | `mock` or `sandbox` |
 | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` | | PayPal sandbox app credentials |
 | `PAYPAL_WEBHOOK_ID` | | Id of the webhook for `/us/paypal/webhook`. When empty, webhooks are rejected. |
+| `PAYPAL_SANDBOX_BUYER_EMAIL`, `PAYPAL_SANDBOX_BUYER_PASSWORD` | | Sandbox buyer shown on the PayPal payment step. Sandbox logins only. |
 | `VAULT_ENABLED` | `false` | Save the PayPal wallet for autonomous in-limit purchases |
 | `PUBLIC_BASE_URL` | Vercel URL or `http://localhost:8000` | Where payment providers send the buyer back |
 | `ANTHROPIC_API_KEY` | | Enables the live Claude agent. Without it, the scripted agent runs. |
@@ -390,7 +391,7 @@ Interactive OpenAPI docs are served at `/docs`. Every path works under `/in` or 
 | `GET` | `/api/attacks` | List the attacks in the suite |
 | `POST` | `/api/attacks/run`, `/api/attacks/{id}` | Run the suite, or one attack, on an isolated in-memory gateway |
 | `GET`, `POST` | `/upi/pay/{id}`, `/upi/return`, `/upi/cancel`, and the same under `/card/` | Razorpay checkout page and return endpoints |
-| `GET` | `/paypal/return`, `/paypal/cancel` | PayPal return endpoints |
+| `GET` | `/paypal/pay/{id}`, `/paypal/return`, `/paypal/cancel` | PayPal payment step (sandbox) and return endpoints |
 | `POST` | `/upi/webhook`, `/paypal/webhook` | Provider webhooks (signatures verified) |
 | `GET` | `/api/cron/cleanup` | Scheduled clean-up (requires `Authorization: Bearer $CRON_SECRET`) |
 
