@@ -5,6 +5,7 @@
 **Spending mandates for AI shopping agents.**<br>
 Sign a budget once. The agent shops within it, and a gateway enforces it on every payment, whatever the model is told.
 
+[![CI](https://github.com/dhruv-socials/Mandate-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/dhruv-socials/Mandate-AI/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](requirements.txt)
 [![Postgres or SQLite](https://img.shields.io/badge/storage-Postgres%20%7C%20SQLite-4169E1?logo=postgresql&logoColor=white)](#data-and-storage)
